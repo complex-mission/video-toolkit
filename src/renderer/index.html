@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' blob: data:;">
+  <title>CM视频工具箱</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 标题栏 -->
+    <header class="titlebar">
+      <div class="titlebar-drag">
+        <svg class="titlebar-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+          <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>
+        </svg>
+        <span class="titlebar-title">CM视频工具箱</span>
+        <button class="titlebar-btn-settings" id="btn-settings" title="设置">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="titlebar-controls">
+        <button class="titlebar-btn" id="btn-minimize" title="最小化">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <path d="M6 19h12v2H6z"/>
+          </svg>
+        </button>
+        <button class="titlebar-btn" id="btn-maximize" title="最大化">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <path d="M4 4h16v16H4V4zm2 2v12h12V6H6z"/>
+          </svg>
+        </button>
+        <button class="titlebar-btn titlebar-btn-close" id="btn-close" title="关闭">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主内容 -->
+    <main class="main">
+      <!-- 文件选择区 -->
+      <section class="file-section" id="file-section">
+        <div class="file-drop" id="file-drop">
+          <div class="file-drop-content" id="file-drop-content">
+            <svg class="file-icon" viewBox="0 0 24 24" width="48" height="48" fill="currentColor">
+              <path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/>
+            </svg>
+            <p>拖拽视频文件到此处，或 <button id="btn-select-file" class="btn-link">点击选择</button></p>
+            <p class="file-hint">支持 mp4, mkv, avi, mov, webm, flv, wmv, ts, m4v</p>
+          </div>
+          <div class="file-info hidden" id="file-info">
+            <svg class="file-icon-small" viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+              <path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/>
+            </svg>
+            <div class="file-details">
+              <div class="file-name" id="file-name"></div>
+              <div class="file-meta" id="file-meta"></div>
+            </div>
+            <button id="btn-change-file" class="btn btn-sm">更换文件</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 任务区 -->
+      <section class="tasks-section hidden" id="tasks-section">
+        <!-- 左侧：截帧模块 -->
+        <div class="panel-left">
+          <div class="panel panel-frame">
+            <div class="panel-header">
+              <svg class="panel-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>
+              </svg>
+              <h3>截帧</h3>
+            </div>
+            <div class="frame-preview-container">
+              <div class="frame-preview" id="frame-preview">
+                <div class="frame-preview-placeholder" id="frame-placeholder">
+                  <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
+                    <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>
+                  </svg>
+                  <span>加载视频后显示预览</span>
+                </div>
+                <img id="frame-preview-img" class="hidden" alt="帧预览">
+                <video id="frame-preview-video" class="hidden" muted></video>
+              </div>
+            </div>
+            <div class="frame-timeline" id="frame-timeline">
+              <div class="timeline-track" id="timeline-track">
+                <div class="timeline-progress" id="timeline-progress"></div>
+                <div class="timeline-thumb" id="timeline-thumb"></div>
+              </div>
+              <div class="timeline-time">
+                <span id="current-time">00:00:00.000</span>
+                <span>/</span>
+                <span id="total-duration">00:00:00</span>
+              </div>
+            </div>
+            <div class="frame-actions">
+              <button class="btn" id="btn-capture-frame" disabled>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/>
+                </svg>
+                截帧
+              </button>
+              <button class="btn" id="btn-export-frames" disabled>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+                </svg>
+                导出
+              </button>
+            </div>
+            <div class="frame-list-container" id="frame-list-container">
+              <div class="frame-list-header">
+                <span>已截帧 (<span id="frame-count">0</span>)</span>
+                <button class="btn-link" id="btn-clear-frames">清空</button>
+              </div>
+              <div class="frame-list" id="frame-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 中间：批量任务模块 -->
+        <div class="panel-center">
+          <!-- 音频提取 -->
+          <div class="panel panel-task">
+            <div class="panel-header">
+              <div class="panel-header-left">
+                <svg class="panel-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                  <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
+                </svg>
+                <h3>音频提取</h3>
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="audio-enable" checked>
+                <span class="checkbox-custom"></span>
+                <span>启用</span>
+              </label>
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>编码格式</label>
+                <select id="audio-codec">
+                  <option value="opus" selected>Opus</option>
+                  <option value="mp3">MP3</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>码率</label>
+                <select id="audio-bitrate">
+                  <option value="32k" selected>32 kbps</option>
+                  <option value="64k">64 kbps</option>
+                  <option value="96k">96 kbps</option>
+                  <option value="128k">128 kbps</option>
+                  <option value="192k">192 kbps</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-hint" id="audio-hint">Opus 32kbps 效率极高，适合语音场景</div>
+          </div>
+
+          <!-- 雪碧图生成 -->
+          <div class="panel panel-task">
+            <div class="panel-header">
+              <div class="panel-header-left">
+                <svg class="panel-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                  <path d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z"/>
+                </svg>
+                <h3>雪碧图生成</h3>
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="sprite-enable" checked>
+                <span class="checkbox-custom"></span>
+                <span>启用</span>
+              </label>
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>缩略图宽度 (px)</label>
+                <input type="number" id="sprite-width" value="160" min="50" max="640">
+              </div>
+              <div class="form-group">
+                <label>每行列数</label>
+                <input type="number" id="sprite-cols" value="10" min="1" max="20">
+              </div>
+              <div class="form-group form-group-full">
+                <label>截取间隔 (秒) <span class="label-value" id="sprite-interval-label">自动</span></label>
+                <input type="range" id="sprite-interval" min="2" max="60" value="10">
+              </div>
+            </div>
+            <div class="form-hint" id="sprite-hint">间隔根据视频时长自动计算，WebP 格式画质 75</div>
+          </div>
+
+          <!-- 预览视频 -->
+          <div class="panel panel-task">
+            <div class="panel-header">
+              <div class="panel-header-left">
+                <svg class="panel-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                  <path d="M8 5v14l11-7z"/>
+                </svg>
+                <h3>预览视频</h3>
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="preview-enable" checked>
+                <span class="checkbox-custom"></span>
+                <span>启用</span>
+              </label>
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>输出宽度 (px)</label>
+                <input type="number" id="preview-width" value="640" min="160" max="1920">
+              </div>
+              <div class="form-group">
+                <label>编码</label>
+                <select id="preview-codec">
+                  <option value="h264">H.264</option>
+                  <option value="h265">H.265</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>片段数量</label>
+                <input type="number" id="preview-clips" value="5" min="1" max="20">
+              </div>
+              <div class="form-group">
+                <label>每段时长 (秒)</label>
+                <input type="number" id="preview-clip-duration" value="1" min="0.5" max="10" step="0.5">
+              </div>
+              <div class="form-group">
+                <label>排序</label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="preview-random" checked>
+                  <span class="checkbox-custom"></span>
+                  <span>随机排序</span>
+                </label>
+              </div>
+              <div class="form-group">
+                <label>音频</label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="preview-audio">
+                  <span class="checkbox-custom"></span>
+                  <span>包含音频轨道</span>
+                </label>
+              </div>
+            </div>
+            <div class="form-hint" id="preview-hint">H.264 + MP3 128kbps 兼容性好，H.265 + Opus 64kbps 体积更小</div>
+          </div>
+
+          <!-- 执行按钮 -->
+          <div class="actions">
+            <button class="btn btn-primary" id="btn-run-tasks">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                <path d="M8 5v14l11-7z"/>
+              </svg>
+              开始执行选中任务
+            </button>
+          </div>
+        </div>
+
+        <!-- 右侧：日志模块（宽屏时显示） -->
+        <div class="panel-right" id="panel-right">
+          <div class="panel panel-log">
+            <div class="log-header">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                <path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-6 10H6v-2h8v2zm4-4H6v-2h12v2z"/>
+              </svg>
+              <span>执行日志</span>
+            </div>
+            <div class="log-list" id="log-list-side">
+              <div class="log-item">
+                <span class="log-task">系统</span>
+                <span class="log-msg">等待任务开始...</span>
+                <span class="log-status idle"><span class="status-dot"></span>空闲</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 底部日志区（窄屏时显示） -->
+      <section class="log-section hidden" id="log-section-bottom">
+        <div class="log-header">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-6 10H6v-2h8v2zm4-4H6v-2h12v2z"/>
+          </svg>
+          <span>执行日志</span>
+        </div>
+        <div class="log-list" id="log-list-bottom">
+          <div class="log-item">
+            <span class="log-task">系统</span>
+            <span class="log-msg">等待任务开始...</span>
+            <span class="log-status idle"><span class="status-dot"></span>空闲</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 导出弹窗 -->
+  <div class="modal hidden" id="modal-export">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>导出截帧</h3>
+        <button class="btn-close" id="btn-close-export">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>导出范围</label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input type="radio" name="export-range" value="current" checked>
+              <span class="radio-custom"></span>
+              <span>当前帧</span>
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="export-range" value="all">
+              <span class="radio-custom"></span>
+              <span>全部已截帧 (<span id="export-frame-count">0</span>)</span>
+            </label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>输出格式</label>
+          <select id="export-format">
+            <option value="webp" selected>WebP</option>
+            <option value="jpg">JPG</option>
+            <option value="png">PNG（无损）</option>
+          </select>
+        </div>
+        <div class="form-group" id="export-quality-group">
+          <label>画质 <span class="label-value" id="export-quality-label">85</span></label>
+          <input type="range" id="export-quality" min="1" max="100" value="85">
+        </div>
+        <div class="form-hint" id="export-hint">JPG 建议 85-95</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="btn-cancel-export">取消</button>
+        <button class="btn btn-primary" id="btn-confirm-export">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+          </svg>
+          保存
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div class="modal hidden" id="modal-settings">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>设置</h3>
+        <button class="btn-close" id="btn-close-settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>默认输出目录</label>
+          <div class="input-with-btn">
+            <input type="text" id="setting-output-dir" placeholder="与源文件相同目录" readonly>
+            <button class="btn btn-sm" id="btn-select-output-dir">选择</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>临时文件目录</label>
+          <div class="input-with-btn">
+            <input type="text" id="setting-temp-dir" placeholder="系统临时目录" readonly>
+            <button class="btn btn-sm" id="btn-select-temp-dir">选择</button>
+          </div>
+          <div class="form-hint">雪碧图生成过程中会使用临时目录存放缩略图</div>
+        </div>
+        <div class="form-group">
+          <label>输出文件名前缀</label>
+          <input type="text" id="setting-prefix" value="output" placeholder="output">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="btn-cancel-settings">取消</button>
+        <button class="btn btn-primary" id="btn-save-settings">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+          </svg>
+          保存
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Electron Forge build output
+out/
+dist/
+
+# Large bundled binaries (ffmpeg/ffprobe exceed GitHub's 100MB file limit).
+# Download separately and place ffmpeg.exe / ffprobe.exe here — see README.
+bin/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment / secrets
+.env
+.env.*
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+
+# Claude Code local (machine-specific) settings
+.claude/settings.local.json

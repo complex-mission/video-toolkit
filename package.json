@@ -1,0 +1,26 @@
+{
+  "name": "video-toolkit",
+  "version": "1.0.0",
+  "description": "CM视频工具箱 - 截帧/提取音频/雪碧图/预览视频",
+  "main": "src/main/index.js",
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-forge package",
+    "make": "electron-forge make"
+  },
+  "dependencies": {
+    "fluent-ffmpeg": "^2.1.3"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^7.11.2",
+    "@electron-forge/maker-squirrel": "^7.11.2",
+    "@electron-forge/plugin-auto-unpack-natives": "^7.11.2",
+    "electron": "^42.5.0"
+  },
+  "author": "Video Toolkit",
+  "license": "MIT",
+  "overrides": {
+    "tar": "^7.5.17",
+    "tmp": "^0.2.7"
+  }
+}
