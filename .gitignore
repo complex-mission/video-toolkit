@@ -1,9 +1,12 @@
 # Dependencies
 node_modules/
 
-# Electron Forge build output
+# Build output
 out/
 dist/
+
+# 官网（单独部署，不随应用仓库上传）
+website/
 
 # Large bundled binaries (ffmpeg/ffprobe exceed GitHub's 100MB file limit).
 # Download separately and place ffmpeg.exe / ffprobe.exe here — see README.
