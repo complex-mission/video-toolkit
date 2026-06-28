@@ -1,100 +1,107 @@
 <div align="center">
 
-# CM 视频工具箱 · CM Video Toolkit
+# CM Video Toolkit
 
-**一站式桌面视频工具：截帧 · 音频提取 · 雪碧图 · 预览视频**
-*An all-in-one desktop video toolkit — frame capture, audio extraction, sprite sheets & preview clips.*
+**An all-in-one desktop video toolkit — frame capture · audio extraction · sprite sheets · preview clips**
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://vt.complexmission.com)
 [![Electron](https://img.shields.io/badge/Electron-42-47848F)](https://www.electronjs.org/)
-[![License](https://img.shields.io/badge/license-MIT-007AFF)](#许可--license)
+[![License](https://img.shields.io/badge/license-MIT-007AFF)](#license)
 
-[**官网 Website**](https://vt.complexmission.com) · [**下载 Download**](https://github.com/complex-mission/video-toolkit/releases) · [**联系 Contact**](https://vt.complexmission.com)
+[**Website**](https://vt.complexmission.com) · [**Download**](https://github.com/complex-mission/video-toolkit/releases) · [**Contact**](https://vt.complexmission.com)
+
+**English** · [简体中文](README.zh-CN.md)
+
+<img src="assets/screenshot-en.webp" alt="CM Video Toolkit interface" width="860">
 
 </div>
 
 ---
 
-## 简介 · Overview
+## Overview
 
-基于 **Electron + FFmpeg** 的 Windows 桌面工具，专注于视频的截帧、音频提取、雪碧图与预览片段生成。全程**本地处理**，不联网、不收集任何数据；支持 **GPU 硬件加速**与**批量处理**，界面**中英双语**（跟随系统语言）。
+A Windows desktop tool built on **Electron + FFmpeg**, focused on frame capture, audio extraction, sprite sheets and preview-clip generation. Everything runs **locally** — no network, no data collection. It supports **GPU hardware acceleration** and **batch processing**, with a **bilingual UI** (English / 简体中文, follows your system language).
 
-> 官网：**https://vt.complexmission.com** ｜ 源码：**https://github.com/complex-mission/video-toolkit**
+> Website: **https://vt.complexmission.com** ｜ Source: **https://github.com/complex-mission/video-toolkit**
 
-## 功能特性 · Features
+## Features
 
-| 功能 | 说明 |
+| Feature | Description |
 | --- | --- |
-| **视频截帧** | 时间轴手动挑帧 + 自动间隔截帧；导出 PNG / JPG / WebP，按高度等比缩放（只缩小，如 4K 源导出 720p 海报） |
-| **音频提取** | MP3 / Opus，多档码率；源无音轨自动跳过 |
-| **雪碧图 + VTT** | 缩略图雪碧图 + WebVTT，用于播放器进度条悬停预览 |
-| **预览视频** | 抽取多片段拼接；MP4 / GIF / 动画 WebP；H.264 / H.265；短视频自动整段或按可切数量收敛 |
-| **批量处理** | 多文件队列，一套设置批量跑，每个文件各任务独立进度，产物归入同名文件夹 |
-| **硬件加速** | 自动检测 NVENC / QSV / AMF / VideoToolbox，可选软件或硬件编码 |
-| **预设** | 保存常用任务组合，一键复用 |
-| **中英双语** | 简体中文 / English，设置内可切换，默认跟随系统语言 |
+| **Frame Capture** | Pick frames on a timeline or auto-extract by interval; export PNG / JPG / WebP, scaled by height (downscale only — e.g. a 720p poster from a 4K source) |
+| **Audio Extraction** | MP3 / Opus at selectable bitrates; sources without an audio track are skipped automatically |
+| **Sprite Sheet + VTT** | Thumbnail sprite sheet + WebVTT for hover-to-preview on a player's progress bar |
+| **Preview Video** | Sample multiple clips and stitch them; MP4 / GIF / animated WebP; H.264 / H.265; short clips collapse to whole-video or a fitting clip count |
+| **Batch Processing** | Multi-file queue, one config across all; per-file per-task progress; outputs grouped into a folder named after each file |
+| **Hardware Acceleration** | Auto-detects NVENC / QSV / AMF / VideoToolbox; choose software or hardware encoding |
+| **Presets** | Save common task combinations and reuse them in one click |
+| **Bilingual** | English / 简体中文, switchable in settings, defaults to your system language |
 
-## 开发 · Development
-
-```bash
-npm install      # 安装依赖
-npm start        # 启动开发（DevTools 默认不自动打开，按 F12 手动开启）
-```
-
-## 打包 · Build
-
-### 1. 准备 FFmpeg
-
-ffmpeg/ffprobe 体积较大、不随仓库提供，需自行放置：
-
-1. 下载 Windows 版 [FFmpeg](https://www.gyan.dev/ffmpeg/builds/)（essentials 即可）
-2. 在项目根目录创建 `bin/`
-3. 将 `ffmpeg.exe`、`ffprobe.exe` 放入 `bin/`
-
-### 2. 准备图标
-
-将应用图标放入 `assets/`：`icon.ico`（Windows）与 `icon.png`（≥ 1024×1024）。
-
-### 3. 生成安装包
+## Development
 
 ```bash
-npm run make     # electron-builder 生成 NSIS 安装器
+npm install      # install dependencies
+npm start        # run in dev (DevTools does not auto-open; press F12)
 ```
 
-产物输出至 `dist/`（如 `VideoToolkit Setup 1.0.0.exe`）。
+## Build
 
-> 提示：首次打包时 electron-builder 需解压 `winCodeSign`，若遇符号链接权限报错，开启 Windows「开发者模式」或以管理员运行一次即可。
+### 1. Provide FFmpeg
 
-## 项目结构 · Structure
+ffmpeg/ffprobe are large and not bundled in the repo — place them yourself:
+
+1. Download Windows [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) (essentials is fine)
+2. Create `bin/` in the project root
+3. Put `ffmpeg.exe` and `ffprobe.exe` into `bin/`
+
+### 2. Provide icons
+
+Put the app icons in `assets/`: `icon.ico` (Windows) and `icon.png` (≥ 1024×1024).
+
+### 3. Build the installer
+
+```bash
+npm run make     # electron-builder produces an NSIS installer
+```
+
+Output goes to `dist/` (e.g. `VideoToolkit Setup 1.0.0.exe`).
+
+> Note: on the first build, electron-builder extracts `winCodeSign`. If you hit a symlink permission error, enable Windows **Developer Mode** or run once as administrator.
+
+## Structure
 
 ```
 video-toolkit/
-├── package.json            # 含 electron-builder 的 build 配置
-├── bin/                    # ffmpeg.exe / ffprobe.exe（不入库，自行放置）
-├── assets/                 # icon.ico / icon.png
+├── package.json            # includes the electron-builder build config
+├── bin/                    # ffmpeg.exe / ffprobe.exe (not committed, provide yourself)
+├── assets/                 # icon.ico / icon.png / screenshots
 ├── build/
-│   └── installer.nsh       # NSIS 自定义脚本
-├── resources/              # 字体等打包资源
-├── website/                # 官网静态站点（单独部署，不入库）
+│   └── installer.nsh       # NSIS customization
+├── resources/              # bundled fonts, etc.
+├── website/                # marketing site (deployed separately, not committed)
 └── src/
     ├── main/
-    │   ├── index.js         # 主进程：窗口、IPC、任务调度
-    │   └── ffmpeg.js        # FFmpeg 封装（截帧/音频/雪碧图/预览、硬件探测）
+    │   ├── index.js         # main process: window, IPC, task scheduling
+    │   └── ffmpeg.js        # FFmpeg wrapper (capture/audio/sprite/preview, hw detection)
     ├── preload/
-    │   └── index.js         # contextBridge 安全桥接
+    │   └── index.js         # contextBridge secure bridge
     └── renderer/
-        ├── index.html       # 界面
-        ├── styles.css       # 样式（DaVinci 深色主题）
-        ├── app.js           # 渲染进程逻辑
-        └── i18n.js          # 中英双语
+        ├── index.html       # UI
+        ├── styles.css       # styles (dark theme)
+        ├── app.js           # renderer logic
+        └── i18n.js          # English / 简体中文
 ```
 
-## 技术栈 · Tech
+## Tech
 
-- **Electron 42** · electron-builder（NSIS 打包）
-- **fluent-ffmpeg** + 内置 FFmpeg
-- 原生 HTML / CSS / JS（无前端框架）
+- **Electron 42** · electron-builder (NSIS packaging)
+- **fluent-ffmpeg** + bundled FFmpeg
+- Plain HTML / CSS / JS (no front-end framework)
 
-## 许可 · License
+## Releases
+
+Tagged builds are produced automatically by GitHub Actions: pushing a `v*` tag builds the installer on a Windows runner and publishes it to [Releases](https://github.com/complex-mission/video-toolkit/releases).
+
+## License
 
 MIT © Complex Mission
