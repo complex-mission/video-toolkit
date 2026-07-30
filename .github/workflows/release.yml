@@ -50,10 +50,14 @@ jobs:
           Copy-Item (Join-Path $src 'sw*.dll')     bin/ -Force
           Remove-Item ffmpeg.zip, ffmpeg_tmp -Recurse -Force
           Get-ChildItem bin | Format-Table Name, Length
-          # 冒烟校验：DLL 齐全时 -version 才能跑通（缺 DLL 会直接 0xc0000135 退出）
-          & bin/ffmpeg.exe -hide_banner -version | Select-Object -First 1
-          & bin/ffprobe.exe -hide_banner -version | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0) { throw "ffmpeg/ffprobe 无法运行，可能缺少 DLL" }
+          # 冒烟校验：DLL 齐全时 -version 才能跑通（缺 DLL 会直接 0xc0000135 退出）。
+          # 注意别用 `| Select-Object -First 1`：它会提前中断管道、掐掉原生进程，
+          # 使 $LASTEXITCODE 变成非 0，即便命令本身是成功的。
+          foreach ($exe in 'ffmpeg', 'ffprobe') {
+            $out = & "bin/$exe.exe" -hide_banner -version
+            if ($LASTEXITCODE -ne 0) { throw "$exe 无法运行（退出码 $LASTEXITCODE），可能缺少 DLL" }
+            Write-Host $out[0]
+          }
 
       - name: Build installer (electron-builder NSIS)
         run: npx electron-builder --win --publish never
