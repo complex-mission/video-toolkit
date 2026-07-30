@@ -29,7 +29,7 @@ A Windows desktop tool built on **Electron + FFmpeg**, focused on frame capture,
 | Feature | Description |
 | --- | --- |
 | **Frame Capture** | Pick frames on a timeline or auto-extract by interval; export PNG / JPG / WebP, scaled by height (downscale only — e.g. a 720p poster from a 4K source) |
-| **Audio Extraction** | MP3 / Opus at selectable bitrates; sources without an audio track are skipped automatically |
+| **Audio Extraction** | MP3 / Opus at selectable bitrates; **multi-track aware** (MTS/MKV with several language tracks) — pick tracks and export each to its own file; sources without an audio track are skipped automatically |
 | **Sprite Sheet + VTT** | Thumbnail sprite sheet + WebVTT for hover-to-preview on a player's progress bar |
 | **Preview Video** | Sample multiple clips and stitch them; MP4 / GIF / animated WebP; H.264 / H.265; short clips collapse to whole-video or a fitting clip count |
 | **Batch Processing** | Multi-file queue, one config across all; per-file per-task progress; outputs grouped into a folder named after each file |
@@ -48,11 +48,13 @@ npm start        # run in dev (DevTools does not auto-open; press F12)
 
 ### 1. Provide FFmpeg
 
-ffmpeg/ffprobe are large and not bundled in the repo — place them yourself:
+ffmpeg/ffprobe are large and not bundled in the repo — place them yourself. **Use a shared build** (exe + av\*.dll): in a static build, ffmpeg.exe and ffprobe.exe each statically link the same codec libraries, duplicating ~145 MB for nothing and inflating the installer by ~40 MB.
 
-1. Download Windows [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) (essentials is fine)
+1. Download [ffmpeg-master-latest-win64-gpl-shared.zip](https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip)
 2. Create `bin/` in the project root
-3. Put `ffmpeg.exe` and `ffprobe.exe` into `bin/`
+3. From the archive's `bin/`, copy `ffmpeg.exe`, `ffprobe.exe` and all `av*.dll` / `sw*.dll` into the project's `bin/` (the DLLs must sit next to the exes to be found; `ffplay.exe` is not used)
+
+CI (`.github/workflows/release.yml`) already downloads it this way — no manual step needed there.
 
 ### 2. Provide icons
 
@@ -64,7 +66,7 @@ Put the app icons in `assets/`: `icon.ico` (Windows) and `icon.png` (≥ 1024×1
 npm run make     # electron-builder produces an NSIS installer
 ```
 
-Output goes to `dist/` (e.g. `VideoToolkit Setup 1.0.0.exe`).
+Output goes to `dist/` (e.g. `VideoToolkit Setup 1.1.0.exe`).
 
 > Note: on the first build, electron-builder extracts `winCodeSign`. If you hit a symlink permission error, enable Windows **Developer Mode** or run once as administrator.
 
@@ -73,10 +75,11 @@ Output goes to `dist/` (e.g. `VideoToolkit Setup 1.0.0.exe`).
 ```
 video-toolkit/
 ├── package.json            # includes the electron-builder build config
-├── bin/                    # ffmpeg.exe / ffprobe.exe (not committed, provide yourself)
+├── bin/                    # ffmpeg.exe / ffprobe.exe + av*.dll (shared build, not committed)
 ├── assets/                 # icon.ico / icon.png / screenshots
 ├── build/
-│   └── installer.nsh       # NSIS customization
+│   ├── installer.nsh       # NSIS customization
+│   └── afterPack.js        # afterPack hook: prunes unused Chromium locales
 ├── resources/              # bundled fonts, etc.
 ├── website/                # marketing site (deployed separately, not committed)
 └── src/

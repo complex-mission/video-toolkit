@@ -54,6 +54,14 @@
     '格式': 'Format',
     '启用': 'Enable',
     '语言': 'Language',
+    // 多音轨
+    '音轨': 'Audio Tracks',
+    '全选': 'All',
+    '默认': 'default',
+    '单声道': 'Mono',
+    '立体声': 'Stereo',
+    '导出全部音轨（多音轨视频每条一个文件）': 'Export all audio tracks (one file per track)',
+    '请至少选择一条音轨': 'Please select at least one audio track',
     // 选项
     '原始尺寸': 'Original',
     '原始帧率': 'Original',

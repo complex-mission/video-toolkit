@@ -189,6 +189,14 @@
                 </select>
               </div>
             </div>
+            <!-- 多音轨：探测到多于一条音轨时显示，勾选要分别导出的音轨 -->
+            <div class="track-block hidden" id="audio-tracks-block">
+              <div class="track-head">
+                <label>音轨</label>
+                <label class="checkbox-label"><input type="checkbox" id="audio-tracks-all" checked><span class="checkbox-custom"></span><span>全选</span></label>
+              </div>
+              <div class="track-list" id="audio-tracks"></div>
+            </div>
             <div class="form-hint" id="audio-hint">Opus 32kbps 效率极高，适合语音场景</div>
           </div>
 
@@ -407,6 +415,9 @@
                 </div>
                 <div class="form-group"><label>码率</label>
                   <select id="b-audio-bitrate"><option value="128k" selected>128 kbps</option><option value="192k">192 kbps</option><option value="256k">256 kbps</option><option value="320k">320 kbps</option></select>
+                </div>
+                <div class="form-group form-group-full">
+                  <label class="checkbox-label"><input type="checkbox" id="b-audio-all-tracks" checked><span class="checkbox-custom"></span><span>导出全部音轨（多音轨视频每条一个文件）</span></label>
                 </div>
               </div>
             </div>

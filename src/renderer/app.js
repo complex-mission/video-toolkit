@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupBatch();
   setupPresets();
   setupProgressListener();
+  setupAudioTracks();
   updateAudioBitrateOptions();
   updatePreviewFormatFields();
   renderRecentFiles();
@@ -376,17 +377,9 @@ async function loadFile(filePath) {
 
   document.getElementById('file-name').textContent = filePath.split(/[/\\]/).pop();
 
-  const metaParts = [];
-  if (videoInfo.video) {
-    metaParts.push(`${videoInfo.video.width}×${videoInfo.video.height}`);
-  }
-  metaParts.push(formatDuration(videoInfo.duration));
-  metaParts.push(formatSize(videoInfo.size));
-  if (videoInfo.video) metaParts.push(videoInfo.video.codec);
-  if (videoInfo.audio) metaParts.push(videoInfo.audio.codec);
-  else metaParts.push(t('无音频'));
-
-  document.getElementById('file-meta').innerHTML = metaParts.map(m => `<span>${m}</span>`).join('');
+  currentAudioTracks = videoInfo.audioTracks || [];
+  renderFileMeta();
+  renderAudioTracks();
 
   // 显示任务面板
   document.getElementById('tasks-section').classList.remove('hidden');
@@ -406,6 +399,32 @@ async function loadFile(filePath) {
 
   // 加载视频预览
   loadVideoPreview(filePath);
+}
+
+// 文件信息行（动态内容，i18n 的静态快照管不到，切语言时需重新渲染）
+function renderFileMeta() {
+  const el = document.getElementById('file-meta');
+  if (!el || !videoInfo) return;
+
+  const parts = [];
+  if (videoInfo.video) parts.push(`${videoInfo.video.width}×${videoInfo.video.height}`);
+  parts.push(formatDuration(videoInfo.duration));
+  parts.push(formatSize(videoInfo.size));
+  if (videoInfo.video) parts.push(videoInfo.video.codec);
+
+  // 多音轨时标出条数
+  if (currentAudioTracks.length > 1) {
+    parts.push(currentAudioTracks[0].codec);
+    parts.push(window.I18n.lang === 'en'
+      ? `${currentAudioTracks.length} audio tracks`
+      : `${currentAudioTracks.length} 条音轨`);
+  } else if (videoInfo.audio) {
+    parts.push(videoInfo.audio.codec);
+  } else {
+    parts.push(t('无音频'));
+  }
+
+  el.innerHTML = parts.map(m => `<span>${escHtml(m)}</span>`).join('');
 }
 
 function loadVideoPreview(filePath) {
@@ -890,6 +909,8 @@ function onLangApplied() {
   renderPresets();
   renderRecentFiles();
   updateAudioBitrateHint();
+  renderFileMeta();
+  renderAudioTracks();
   updatePreviewFpsHint();
   updatePreviewFormatHint();
   updatePreviewSummary();
@@ -1062,6 +1083,108 @@ function updateAudioBitrateOptions() {
   updateAudioBitrateHint();
 }
 
+// ---- 多音轨（MTS/MKV 等常见多语言音轨）----
+// 当前文件的音轨列表，来自 ffprobe；index 即 ffmpeg 的 -map 0:a:<index>
+let currentAudioTracks = [];
+
+const LANG_NAMES = {
+  chi: ['中文', 'Chinese'], zho: ['中文', 'Chinese'], cmn: ['中文', 'Chinese'], yue: ['粤语', 'Cantonese'],
+  eng: ['英语', 'English'], jpn: ['日语', 'Japanese'], kor: ['韩语', 'Korean'],
+  fra: ['法语', 'French'], fre: ['法语', 'French'], deu: ['德语', 'German'], ger: ['德语', 'German'],
+  spa: ['西班牙语', 'Spanish'], rus: ['俄语', 'Russian'], ita: ['意大利语', 'Italian'],
+  por: ['葡萄牙语', 'Portuguese'], tha: ['泰语', 'Thai'], vie: ['越南语', 'Vietnamese'],
+  ara: ['阿拉伯语', 'Arabic'], hin: ['印地语', 'Hindi'], ind: ['印尼语', 'Indonesian'],
+  zh: ['中文', 'Chinese'], en: ['英语', 'English'], ja: ['日语', 'Japanese'], ko: ['韩语', 'Korean'],
+};
+
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function langLabel(code) {
+  const key = String(code || '').toLowerCase();
+  if (!key || key === 'und') return '';
+  const hit = LANG_NAMES[key] || LANG_NAMES[key.split('-')[0]];
+  if (hit) return window.I18n.lang === 'en' ? hit[1] : hit[0];
+  return code.toUpperCase();
+}
+
+function channelLabel(tr) {
+  if (tr.channels === 1) return t('单声道');
+  if (tr.channels === 2) return t('立体声');
+  if (tr.channels === 6) return '5.1';
+  if (tr.channels === 8) return '7.1';
+  return tr.channels ? `${tr.channels}ch` : '';
+}
+
+// 音轨描述：#序号 · 标题 · 语言 · 编码 · 声道 · 码率 · 默认
+function audioTrackLabel(tr) {
+  const parts = [`#${tr.index + 1}`];
+  if (tr.title) parts.push(tr.title);
+  const lang = langLabel(tr.language);
+  if (lang) parts.push(lang);
+  if (tr.codec) parts.push(tr.codec.toUpperCase());
+  const ch = channelLabel(tr);
+  if (ch) parts.push(ch);
+  if (tr.bitrate) parts.push(`${Math.round(tr.bitrate / 1000)} kbps`);
+  if (tr.isDefault) parts.push(t('默认'));
+  return parts.join(' · ');
+}
+
+function collectSelectedAudioTracks() {
+  return [...document.querySelectorAll('.audio-track-check')]
+    .filter(el => el.checked)
+    .map(el => parseInt(el.dataset.index, 10));
+}
+
+// 只有多于一条音轨才显示选择列表；单音轨/无音轨时行为与以前完全一致
+function renderAudioTracks() {
+  const block = document.getElementById('audio-tracks-block');
+  const list = document.getElementById('audio-tracks');
+  if (!block || !list) return;
+
+  if (currentAudioTracks.length < 2) {
+    block.classList.add('hidden');
+    list.innerHTML = '';
+    return;
+  }
+
+  // 语言切换会重新渲染，保留已有勾选；首次渲染（无 checkbox）默认全选
+  const hadBoxes = list.querySelector('.audio-track-check') !== null;
+  const prev = hadBoxes ? collectSelectedAudioTracks() : currentAudioTracks.map(tr => tr.index);
+
+  block.classList.remove('hidden');
+  list.innerHTML = currentAudioTracks.map(tr => `
+    <label class="checkbox-label track-item">
+      <input type="checkbox" class="audio-track-check" data-index="${tr.index}"${prev.includes(tr.index) ? ' checked' : ''}>
+      <span class="checkbox-custom"></span>
+      <span class="track-text">${escHtml(audioTrackLabel(tr))}</span>
+    </label>
+  `).join('');
+
+  list.querySelectorAll('.audio-track-check').forEach(el => el.addEventListener('change', syncAudioTracksAll));
+  syncAudioTracksAll();
+}
+
+// 同步「全选」勾选框的三态显示
+function syncAudioTracksAll() {
+  const all = document.getElementById('audio-tracks-all');
+  if (!all) return;
+  const boxes = [...document.querySelectorAll('.audio-track-check')];
+  const checked = boxes.filter(el => el.checked).length;
+  all.checked = boxes.length > 0 && checked === boxes.length;
+  all.indeterminate = checked > 0 && checked < boxes.length;
+}
+
+function setupAudioTracks() {
+  const all = document.getElementById('audio-tracks-all');
+  if (!all) return;
+  all.addEventListener('change', () => {
+    document.querySelectorAll('.audio-track-check').forEach(el => { el.checked = all.checked; });
+    syncAudioTracksAll();
+  });
+}
+
 function updateAudioBitrateHint() {
   const codec = document.getElementById('audio-codec').value;
   const bitrate = document.getElementById('audio-bitrate').value;
@@ -1137,6 +1260,15 @@ async function runTasks() {
       codec: document.getElementById('audio-codec').value,
       bitrate: document.getElementById('audio-bitrate').value,
     };
+    // 多音轨：把勾选的音轨传给主进程逐条导出；单音轨不传，沿用默认行为
+    if (currentAudioTracks.length > 1) {
+      const selected = collectSelectedAudioTracks();
+      if (selected.length === 0) {
+        addLog('system', '请至少选择一条音轨', 'error');
+        return;
+      }
+      tasks.audio.tracks = selected;
+    }
   }
 
   if (document.getElementById('sprite-enable').checked) {
@@ -1221,6 +1353,9 @@ function translateProgress(msg) {
   if ((m = msg.match(/^开始提取音频 \((.+)\)\.\.\.$/))) return `Extracting audio (${m[1]})...`;
   if ((m = msg.match(/^开始生成预览 \((.+)\)\.\.\.$/))) return `Generating preview (${m[1]})...`;
   if ((m = msg.match(/^批量截帧完成，共 (\d+) 帧$/))) return `Batch frames done — ${m[1]} frames`;
+  if ((m = msg.match(/^音频提取完成，共 (\d+) 条音轨$/))) return `Audio extracted — ${m[1]} tracks`;
+  // 多音轨进度形如「音轨 2/3：提取音频中」，前缀单独译，后半段递归走本函数
+  if ((m = msg.match(/^音轨 (\d+)\/(\d+)：(.+)$/))) return `Track ${m[1]}/${m[2]}: ${translateProgress(m[3])}`;
   if ((m = msg.match(/^(.+?)失败:\s*(.*)$/))) {
     const map = { '音频提取': 'Audio extraction', '雪碧图生成': 'Sprite generation', '预览视频生成': 'Preview generation', '截帧': 'Frame capture', '批量截帧': 'Batch frames', '导出': 'Export' };
     return `${map[m[1]] || m[1]} failed: ${m[2]}`;
@@ -1312,7 +1447,11 @@ function addLog(taskId, message, status) {
 // 根据任务返回结果更新队列卡片（完成/失败/已终止）
 function applyResult(taskId, res, filePath) {
   if (res.success) {
-    updateLog(taskId, t('完成'), 'success', filePath);
+    // 多音轨：状态里带上条数；「打开」仍指向第一条产物，「文件夹」可看到全部
+    const extra = res.count > 1
+      ? (window.I18n.lang === 'en' ? ` (${res.count} tracks)` : `（${res.count} 条音轨）`)
+      : '';
+    updateLog(taskId, t('完成') + extra, 'success', filePath);
   } else if (res.cancelled) {
     updateLog(taskId, t('已终止'), 'cancelled');
   } else if (res.skipped) {
@@ -1764,7 +1903,11 @@ function collectBatchTasks() {
   const gv = id => document.getElementById(id).value;
   const chk = id => document.getElementById(id).checked;
   const tasks = {};
-  if (chk('b-audio-enable')) tasks.audio = { codec: gv('b-audio-codec'), bitrate: gv('b-audio-bitrate') };
+  // 批量模式无法逐个文件选轨，因此只给「全部音轨 / 仅默认音轨」两种模式
+  if (chk('b-audio-enable')) tasks.audio = {
+    codec: gv('b-audio-codec'), bitrate: gv('b-audio-bitrate'),
+    trackMode: chk('b-audio-all-tracks') ? 'all' : 'default',
+  };
   if (chk('b-sprite-enable')) tasks.sprite = { width: gi('b-sprite-width', 160), cols: gi('b-sprite-cols', 10), interval: gi('b-sprite-interval', 10), quality: 75, format: 'webp' };
   if (chk('b-preview-enable')) tasks.preview = {
     width: gi('b-preview-width', 640), codec: gv('b-preview-codec'), format: gv('b-preview-format'),
@@ -1911,7 +2054,7 @@ function getBatchConfig() {
   const v = id => document.getElementById(id).value;
   const c = id => document.getElementById(id).checked;
   return {
-    audio: { enabled: c('b-audio-enable'), codec: v('b-audio-codec'), bitrate: v('b-audio-bitrate') },
+    audio: { enabled: c('b-audio-enable'), codec: v('b-audio-codec'), bitrate: v('b-audio-bitrate'), allTracks: c('b-audio-all-tracks') },
     sprite: { enabled: c('b-sprite-enable'), width: v('b-sprite-width'), cols: v('b-sprite-cols'), interval: v('b-sprite-interval') },
     preview: { enabled: c('b-preview-enable'), format: v('b-preview-format'), codec: v('b-preview-codec'), width: v('b-preview-width'), fps: v('b-preview-fps'), gifColors: v('b-preview-gif-colors'), webpQuality: v('b-preview-webp-quality'), clips: v('b-preview-clips'), clipDuration: v('b-preview-clip-duration') },
     frames: { enabled: c('b-frames-enable'), interval: v('b-frames-interval'), format: v('b-frames-format'), size: v('b-frames-size'), quality: v('b-frames-quality') },
@@ -1921,7 +2064,8 @@ function getBatchConfig() {
 function applyBatchConfig(cfg) {
   const setV = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null) el.value = val; };
   const setC = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
-  if (cfg.audio) { setC('b-audio-enable', cfg.audio.enabled); setV('b-audio-codec', cfg.audio.codec); setV('b-audio-bitrate', cfg.audio.bitrate); }
+  // allTracks 是后加的字段，老预设里没有 → 默认按「全部音轨」处理
+  if (cfg.audio) { setC('b-audio-enable', cfg.audio.enabled); setV('b-audio-codec', cfg.audio.codec); setV('b-audio-bitrate', cfg.audio.bitrate); setC('b-audio-all-tracks', cfg.audio.allTracks !== false); }
   if (cfg.sprite) { setC('b-sprite-enable', cfg.sprite.enabled); setV('b-sprite-width', cfg.sprite.width); setV('b-sprite-cols', cfg.sprite.cols); setV('b-sprite-interval', cfg.sprite.interval); }
   if (cfg.preview) {
     setC('b-preview-enable', cfg.preview.enabled);

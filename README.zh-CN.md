@@ -29,7 +29,7 @@
 | 功能 | 说明 |
 | --- | --- |
 | **视频截帧** | 时间轴手动挑帧 + 自动间隔截帧；导出 PNG / JPG / WebP，按高度等比缩放（只缩小，如 4K 源导出 720p 海报） |
-| **音频提取** | MP3 / Opus，多档码率；源无音轨自动跳过 |
+| **音频提取** | MP3 / Opus，多档码率；**多音轨识别**（MTS/MKV 等多语言音轨）可勾选并分别导出成独立文件；源无音轨自动跳过 |
 | **雪碧图 + VTT** | 缩略图雪碧图 + WebVTT，用于播放器进度条悬停预览 |
 | **预览视频** | 抽取多片段拼接；MP4 / GIF / 动画 WebP；H.264 / H.265；短视频自动整段或按可切数量收敛 |
 | **批量处理** | 多文件队列，一套设置批量跑，每个文件各任务独立进度，产物归入同名文件夹 |
@@ -48,11 +48,13 @@ npm start        # 启动开发（DevTools 默认不自动打开，按 F12 手�
 
 ### 1. 准备 FFmpeg
 
-ffmpeg/ffprobe 体积较大、不随仓库提供，需自行放置：
+ffmpeg/ffprobe 体积较大、不随仓库提供，需自行放置。**务必用 shared 构建**（exe + av\*.dll）：static 构建里 ffmpeg.exe 和 ffprobe.exe 各自静态链接同一套编解码库，白白重复约 145MB，安装包会大 40MB 左右。
 
-1. 下载 Windows 版 [FFmpeg](https://www.gyan.dev/ffmpeg/builds/)（essentials 即可）
+1. 下载 [ffmpeg-master-latest-win64-gpl-shared.zip](https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip)
 2. 在项目根目录创建 `bin/`
-3. 将 `ffmpeg.exe`、`ffprobe.exe` 放入 `bin/`
+3. 把压缩包里 `bin/` 下的 `ffmpeg.exe`、`ffprobe.exe` 以及全部 `av*.dll`、`sw*.dll` 一起放入项目的 `bin/`（DLL 必须与 exe 同目录才能加载；`ffplay.exe` 用不到，不必复制）
+
+CI（`.github/workflows/release.yml`）已按同样方式自动下载，无需手工准备。
 
 ### 2. 准备图标
 
@@ -64,7 +66,7 @@ ffmpeg/ffprobe 体积较大、不随仓库提供，需自行放置：
 npm run make     # electron-builder 生成 NSIS 安装器
 ```
 
-产物输出至 `dist/`（如 `VideoToolkit Setup 1.0.0.exe`）。
+产物输出至 `dist/`（如 `VideoToolkit Setup 1.1.0.exe`）。
 
 > 提示：首次打包时 electron-builder 需解压 `winCodeSign`，若遇符号链接权限报错，开启 Windows「开发者模式」或以管理员运行一次即可。
 
@@ -73,10 +75,11 @@ npm run make     # electron-builder 生成 NSIS 安装器
 ```
 video-toolkit/
 ├── package.json            # 含 electron-builder 的 build 配置
-├── bin/                    # ffmpeg.exe / ffprobe.exe（不入库，自行放置）
+├── bin/                    # ffmpeg.exe / ffprobe.exe + av*.dll（shared 构建，不入库，自行放置）
 ├── assets/                 # icon.ico / icon.png / 截图
 ├── build/
-│   └── installer.nsh       # NSIS 自定义脚本
+│   ├── installer.nsh       # NSIS 自定义脚本
+│   └── afterPack.js        # 打包后钩子：裁掉多余 Chromium 语言包
 ├── resources/              # 字体等打包资源
 ├── website/                # 官网静态站点（单独部署，不入库）
 └── src/

@@ -170,6 +170,35 @@ function probe(inputPath) {
 }
 
 /**
+ * 从 ffprobe 元数据里取出全部音轨。
+ * index 是「第几条音轨」(0 基)，对应 ffmpeg 的 -map 0:a:<index>；
+ * streamIndex 是容器内的绝对流号，仅用于展示（MTS/MKV 里两者通常不相等）。
+ */
+function getAudioTracks(metadata) {
+  if (!metadata || !Array.isArray(metadata.streams)) return [];
+  const tags = (s, name) => {
+    if (!s.tags) return '';
+    // 不同容器的 tag 大小写不统一（MKV 常见全大写）
+    const key = Object.keys(s.tags).find(k => k.toLowerCase() === name);
+    return key ? String(s.tags[key]).trim() : '';
+  };
+  return metadata.streams
+    .filter(s => s.codec_type === 'audio')
+    .map((s, i) => ({
+      index: i,
+      streamIndex: s.index,
+      codec: s.codec_name || '',
+      channels: s.channels || 0,
+      channelLayout: s.channel_layout || '',
+      sampleRate: parseInt(s.sample_rate) || 0,
+      bitrate: parseInt(s.bit_rate) || 0,
+      language: tags(s, 'language'),
+      title: tags(s, 'title'),
+      isDefault: !!(s.disposition && s.disposition.default),
+    }));
+}
+
+/**
  * 截帧
  */
 function extractFrame(inputPath, outputPath, options = {}) {
@@ -278,12 +307,21 @@ async function extractAudio(inputPath, outputPath, options = {}, onProgress, con
   const codec = options.codec || 'mp3';
   const bitrate = options.bitrate || '192k';
 
-  let duration = 0;
-  try { duration = parseFloat((await probe(inputPath)).format.duration) || 0; } catch (e) {}
+  // 调用方已探测过时直接复用时长，避免多音轨逐条导出时反复 probe
+  let duration = parseFloat(options.duration) || 0;
+  if (!duration) {
+    try { duration = parseFloat((await probe(inputPath)).format.duration) || 0; } catch (e) {}
+  }
 
   const cmd = ffmpeg(inputPath)
     .noVideo()
     .audioBitrate(bitrate);
+
+  // 多音轨：必须显式指定要导出哪一条。不给 -map 时 ffmpeg 只会自动挑一条「最佳」音轨，
+  // MTS/MKV 里的其余音轨会被静默丢弃。
+  if (Number.isInteger(options.trackIndex)) {
+    cmd.outputOptions(['-map', `0:a:${options.trackIndex}`]);
+  }
 
   switch (codec) {
     case 'mp3':
@@ -580,6 +618,7 @@ async function generatePreview(inputPath, outputPath, options = {}, onProgress, 
 module.exports = {
   setupFFmpeg,
   probe,
+  getAudioTracks,
   extractFrame,
   extractFramesByInterval,
   extractAudio,

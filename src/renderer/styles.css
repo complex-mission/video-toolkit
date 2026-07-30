@@ -880,6 +880,52 @@ body {
   line-height: 1.4;
 }
 
+/* 多音轨选择列表（音频提取面板，仅多于一条音轨时出现） */
+.track-block {
+  padding: 0 16px 4px;
+}
+
+.track-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.track-head label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 132px;
+  overflow-y: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+
+.track-item {
+  padding: 3px 2px;
+}
+
+.track-item:hover .track-text {
+  color: var(--text-primary);
+}
+
+.track-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 导入区「最近打开」列表 */
 .recent-files {
   margin: 18px auto 0;

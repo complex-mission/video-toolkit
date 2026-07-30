@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { setupFFmpeg, probe, extractFrame, extractFramesByInterval, extractAudio, generateSprite, generatePreview, detectHwEncoders } = require('./ffmpeg');
+const { setupFFmpeg, probe, getAudioTracks, extractFrame, extractFramesByInterval, extractAudio, generateSprite, generatePreview, detectHwEncoders } = require('./ffmpeg');
 
 let mainWindow;
 
@@ -185,6 +185,7 @@ ipcMain.handle('probe-video', async (event, filePath) => {
   try {
     const metadata = await probe(filePath);
     const video = metadata.streams.find(s => s.codec_type === 'video');
+    const audioTracks = getAudioTracks(metadata);
     const audio = metadata.streams.find(s => s.codec_type === 'audio');
     return {
       success: true,
@@ -197,19 +198,32 @@ ipcMain.handle('probe-video', async (event, filePath) => {
           codec: video.codec_name,
           width: video.width,
           height: video.height,
-          fps: eval(video.r_frame_rate) || 0,
+          fps: parseFrameRate(video.r_frame_rate),
         } : null,
+        // audio 保留为「第一条音轨」，供只关心有无音频的旧逻辑使用
         audio: audio ? {
           codec: audio.codec_name,
           sampleRate: audio.sample_rate,
           channels: audio.channels,
         } : null,
+        audioTracks,
       }
     };
   } catch (err) {
     return { success: false, error: err.message };
   }
 });
+
+// ffprobe 的 r_frame_rate 形如 "30000/1001"，解析成小数（不用 eval）
+function parseFrameRate(rate) {
+  if (!rate) return 0;
+  const m = /^(\d+)\s*\/\s*(\d+)$/.exec(String(rate).trim());
+  if (m) {
+    const den = parseInt(m[2], 10);
+    return den ? parseInt(m[1], 10) / den : 0;
+  }
+  return parseFloat(rate) || 0;
+}
 
 // 任务进度通知
 let progressCallback = null;
@@ -256,6 +270,75 @@ function cleanupFiles(paths) {
   }
 }
 
+// 多音轨导出时的文件名：单音轨仍叫 audio.xxx（保持兼容），多音轨加序号和语言标记
+function audioFileName(track, totalTracks, ext) {
+  if (totalTracks <= 1) return `audio.${ext}`;
+  const parts = [`audio_t${track.index + 1}`];
+  const lang = (track.language || '').replace(/[^A-Za-z0-9-]/g, '').toLowerCase().slice(0, 8);
+  if (lang && lang !== 'und') parts.push(lang);
+  return `${parts.join('_')}.${ext}`;
+}
+
+/**
+ * 导出音轨：按选择逐条导出，每条一个文件。
+ * 选轨规则：options.tracks 数组 = 显式选择；options.trackMode === 'default' = 只导默认轨；
+ * 其余情况 = 全部音轨。
+ * 出错/取消时只清理当前这条的半成品，已完成的音轨文件保留。
+ */
+async function extractAudioTracks({ inputPath, outputDir, options, controller, onProgress }) {
+  let meta = null;
+  try { meta = await probe(inputPath); } catch (e) { /* 探测失败则按无音轨处理 */ }
+  const tracks = meta ? getAudioTracks(meta) : [];
+  if (tracks.length === 0) return { success: false, skipped: true };
+
+  const duration = meta ? parseFloat(meta.format.duration) || 0 : 0;
+  const ext = (options.codec || 'mp3') === 'opus' ? 'ogg' : 'mp3';
+
+  let wanted;
+  if (Array.isArray(options.tracks)) {
+    wanted = options.tracks.filter(i => Number.isInteger(i) && i >= 0 && i < tracks.length);
+  } else if (options.trackMode === 'default') {
+    wanted = [(tracks.find(tr => tr.isDefault) || tracks[0]).index];
+  } else {
+    wanted = tracks.map(tr => tr.index);
+  }
+  wanted = [...new Set(wanted)].sort((a, b) => a - b);
+  if (wanted.length === 0) return { success: false, skipped: true };
+
+  const jobDir = getJobDir(outputDir, inputPath);
+  const outputs = [];
+  let currentPath = null;
+  try {
+    for (let n = 0; n < wanted.length; n++) {
+      const track = tracks[wanted[n]];
+      currentPath = path.join(jobDir, audioFileName(track, tracks.length, ext));
+      const prefix = wanted.length > 1 ? `音轨 ${n + 1}/${wanted.length}：` : '';
+      await extractAudio(
+        inputPath,
+        currentPath,
+        { ...options, trackIndex: track.index, duration },
+        (pct, msg) => onProgress && onProgress(Math.round((n * 100 + pct) / wanted.length), prefix + msg),
+        controller
+      );
+      outputs.push({ path: currentPath, track });
+      currentPath = null;
+    }
+  } catch (err) {
+    if (currentPath) cleanupFiles([currentPath]);
+    err.outputs = outputs;
+    throw err;
+  }
+
+  return {
+    success: true,
+    outputPath: outputs[0].path,          // 兼容只取单个产物的调用方
+    outputPaths: outputs.map(o => o.path),
+    tracks: outputs.map(o => ({ ...o.track, outputPath: o.path })),
+    count: outputs.length,
+    totalTracks: tracks.length,
+  };
+}
+
 // 截帧
 ipcMain.handle('task-extract-frame', async (event, { inputPath, outputDir, options }) => {
   try {
@@ -289,29 +372,22 @@ ipcMain.handle('task-extract-frames', async (event, { inputPath, outputDir, opti
   }
 });
 
-// 提取音频
+// 提取音频（支持多音轨：每条音轨一个文件）
 ipcMain.handle('task-extract-audio', async (event, { inputPath, outputDir, options }) => {
   const controller = { cancelled: false, current: null };
   runningTasks['audio'] = controller;
   const codec = options.codec || 'mp3';
-  const ext = codec === 'opus' ? 'ogg' : 'mp3';
-  const outputPath = path.join(getJobDir(outputDir, inputPath), `audio.${ext}`);
   try {
     notifyProgress('audio', 0, `开始提取音频 (${codec})...`);
-    // 源视频无音轨：跳过而非报错
-    try {
-      const md = await probe(inputPath);
-      const hasAudio = md.streams && md.streams.some(s => s.codec_type === 'audio');
-      if (!hasAudio) {
-        return { success: false, skipped: true };
-      }
-    } catch (e) { /* 探测失败则照常尝试 */ }
-    await extractAudio(inputPath, outputPath, options, (pct, msg) => notifyProgress('audio', pct, msg), controller);
-    notifyProgress('audio', 100, '音频提取完成');
-    return { success: true, outputPath };
+    const res = await extractAudioTracks({
+      inputPath, outputDir, options, controller,
+      onProgress: (pct, msg) => notifyProgress('audio', pct, msg),
+    });
+    if (res.skipped) return res; // 源视频无音轨：跳过而非报错
+    notifyProgress('audio', 100, res.count > 1 ? `音频提取完成，共 ${res.count} 条音轨` : '音频提取完成');
+    return res;
   } catch (err) {
     if (controller.cancelled || err.cancelled) {
-      cleanupFiles([outputPath]); // 删除半成品
       return { success: false, cancelled: true };
     }
     notifyProgress('audio', -1, `音频提取失败: ${err.message}`);
@@ -434,11 +510,14 @@ ipcMain.handle('task-run-all', async (event, { inputPath, outputDir, tasks }) =>
     try {
       const codec = tasks.audio.codec || 'mp3';
       notifyProgress('audio', 0, `开始提取音频 (${codec})...`);
-      const ext = codec === 'opus' ? 'ogg' : 'mp3';
-      const outputPath = path.join(jobDir, `audio.${ext}`);
-      await extractAudio(inputPath, outputPath, tasks.audio, (pct, msg) => notifyProgress('audio', pct, msg));
-      notifyProgress('audio', 100, '音频提取完成');
-      results.audio = { success: true, outputPath };
+      const res = await extractAudioTracks({
+        inputPath, outputDir, options: tasks.audio,
+        onProgress: (pct, msg) => notifyProgress('audio', pct, msg),
+      });
+      if (!res.skipped) {
+        notifyProgress('audio', 100, res.count > 1 ? `音频提取完成，共 ${res.count} 条音轨` : '音频提取完成');
+      }
+      results.audio = res;
     } catch (err) {
       notifyProgress('audio', -1, `音频提取失败: ${err.message}`);
       results.audio = { success: false, error: err.message };
