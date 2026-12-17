@@ -5,7 +5,7 @@
 FFMPEG_URL=https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
 FFMPEG_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
 
-ZLIB_URL=https://zlib.net/fossils/zlib-1.3.1.tar.gz
+ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
 ZLIB_SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 
 LAME_URL=https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
