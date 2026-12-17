@@ -41,9 +41,10 @@
   --bg-hover: #3a3a3a;
   --bg-active: #444444;
 
-  --accent: #007AFF;
-  --accent-hover: #0062CC;
-  --accent-glow: rgba(0, 122, 255, 0.3);
+  --accent: #2DD4BF;
+  --accent-hover: #5EEAD4;
+  --accent-glow: rgba(45, 212, 191, 0.18);
+  --on-accent: #0B1220; /* 青绿底上的文字色，白字对比度不足 */
 
   --success: #4caf50;
   --warning: #ff9800;
@@ -55,7 +56,7 @@
   --text-muted: #666666;
 
   --border: #3a3a3a;
-  --border-focus: #007AFF;
+  --border-focus: #2DD4BF;
 
   --radius-sm: 4px;
   --radius: 6px;
@@ -168,7 +169,7 @@ body {
 }
 
 .titlebar-btn-settings:hover {
-  color: #fff;
+  color: var(--on-accent);
   border-color: var(--accent);
   background: var(--accent);
 }
@@ -318,7 +319,7 @@ body {
   border: none;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
@@ -822,8 +823,8 @@ body {
   content: '';
   width: 10px;
   height: 5px;
-  border-left: 2px solid white;
-  border-bottom: 2px solid white;
+  border-left: 2px solid var(--on-accent);
+  border-bottom: 2px solid var(--on-accent);
   transform: rotate(-45deg);
   margin-top: -2px;
 }
@@ -1055,7 +1056,7 @@ body {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 
 .btn-primary:hover {
