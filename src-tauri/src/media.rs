@@ -76,6 +76,9 @@ pub struct VideoStream {
     pub rotation: i64,
     pub fps: f64,
     pub pix_fmt: String,
+    /// 视频轨自身时长（MKV 在 tags.DURATION）。容器时长取各轨最长者，
+    /// AAC 等音轨常比画面长几十毫秒，按画面截帧时应以此为准
+    pub duration: Option<f64>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -159,6 +162,15 @@ fn tag(stream: &Value, name: &str) -> String {
         .to_string()
 }
 
+/// "00:00:12.000000000" → 12.0
+fn parse_hms(s: &str) -> Option<f64> {
+    let mut total = 0.0;
+    for part in s.trim().split(':') {
+        total = total * 60.0 + part.trim().parse::<f64>().ok()?;
+    }
+    if total.is_finite() && total > 0.0 { Some(total) } else { None }
+}
+
 /// 旋转角度：新版 ffprobe 放在 side_data_list[].rotation，旧文件可能是 tags.rotate
 pub fn rotation(stream: &Value) -> i64 {
     if let Some(list) = stream.get("side_data_list").and_then(Value::as_array) {
@@ -199,6 +211,7 @@ pub fn media_info(meta: &Value) -> MediaInfo {
                 rotation: rot,
                 fps,
                 pix_fmt: as_str(s.get("pix_fmt")),
+                duration: as_f64(s.get("duration")).filter(|d| *d > 0.0).or_else(|| parse_hms(&tag(s, "DURATION"))),
             }
         });
 
@@ -377,6 +390,16 @@ mod tests {
         assert_eq!((v.width, v.height), (1080, 1920));
         assert!((v.fps - 29.97).abs() < 0.01);
         assert_eq!(info.duration, Some(12.5));
+    }
+
+    #[test]
+    fn video_duration_from_mkv_tag() {
+        let info = media_info(&json!({
+            "streams": [{ "codec_type": "video", "width": 2, "height": 2, "tags": { "DURATION": "00:01:02.500000000" } }],
+            "format": { "duration": "62.523" }
+        }));
+        assert_eq!(info.video.unwrap().duration, Some(62.5));
+        assert_eq!(parse_hms("bad"), None);
     }
 
     #[test]

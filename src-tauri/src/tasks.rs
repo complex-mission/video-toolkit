@@ -29,6 +29,11 @@ fn frame_limit(duration: Option<f64>, interval: f64) -> Option<Vec<String>> {
     Some(vec!["-frames:v".into(), n.to_string()])
 }
 
+/// 截帧用的时长：优先视频轨自身时长，没有再用容器时长
+fn video_duration(info: &MediaInfo) -> Option<f64> {
+    info.video.as_ref().and_then(|v| v.duration).or(info.duration)
+}
+
 fn remove_all(paths: &[PathBuf]) {
     for f in paths {
         let _ = std::fs::remove_file(f);
@@ -75,7 +80,7 @@ pub async fn extract_frames(ff: &Ff, input: &Path, job: &Path, info: &MediaInfo,
 
     let mut args: Vec<String> = vec!["-i".into(), p(input), "-map".into(), "0:v:0".into(), "-an".into(), "-sn".into(), "-vf".into(), vf];
     args.extend(media::image_opts(format, quality));
-    args.extend(frame_limit(info.duration, interval).unwrap_or_default());
+    args.extend(frame_limit(video_duration(info), interval).unwrap_or_default());
     args.extend(["-f".into(), "image2".into(), p(&dir.join(format!("frame_%06d.{format}")))]);
 
     progress(0.0, "开始批量截帧...");
@@ -219,7 +224,7 @@ async fn sprite_inner(
         "-vf".into(), format!("fps=1/{interval}:round=up,scale={thumb_w}:{thumb_h}"),
     ];
     args.extend(qopts.clone());
-    args.extend(frame_limit(info.duration, interval).unwrap_or_default());
+    args.extend(frame_limit(video_duration(info), interval).unwrap_or_default());
     args.extend(["-f".into(), "image2".into(), p(&tmp.join(format!("thumb_%06d.{format}")))]);
     ff.run(&args, cancel, |t| progress(pct(t, info.duration, 90.0), "生成缩略图中")).await?;
 
@@ -263,7 +268,7 @@ async fn sprite_inner(
     }
 
     // VTT：每个缩略图一条 cue；最后一条以视频时长收尾
-    let duration = info.duration.unwrap_or(count as f64 * interval);
+    let duration = video_duration(info).unwrap_or(count as f64 * interval);
     let mut vtt = String::from("WEBVTT\n\n");
     for i in 0..count {
         let start = i as f64 * interval;
