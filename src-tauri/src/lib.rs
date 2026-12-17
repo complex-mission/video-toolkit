@@ -47,7 +47,7 @@ pub fn run() {
                 .map_err(|e| format!("window config: {e}"))?
                 .on_navigation(|url| {
                     let host = url.host_str().unwrap_or("");
-                    url.scheme() == "tauri" || host == "tauri.localhost" || (cfg!(debug_assertions) && host == "localhost")
+                    url.scheme() == "tauri" || host == "tauri.localhost" || (cfg!(debug_assertions) && matches!(host, "localhost" | "127.0.0.1"))
                 })
                 // 页面不能自行弹出新窗口；外部链接统一走 open_external 用系统浏览器打开（审计 S7）
                 .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
