@@ -1196,6 +1196,7 @@ body {
 
 .log-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px;
   display: flex;
@@ -1206,6 +1207,7 @@ body {
 /* 每个任务一张独立小卡片，左侧色条表示状态 */
 .log-item {
   position: relative;
+  flex-shrink: 0; /* 空间不够时让列表滚动，而不是把卡片压扁 */
   display: flex;
   flex-wrap: wrap;
   align-items: center;

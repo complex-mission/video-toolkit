@@ -22,6 +22,7 @@
         "center": true,
         "backgroundColor": "#1a1a1a",
         "dragDropEnabled": true,
+        "zoomHotkeysEnabled": true,
         "create": false
       }
     ],
