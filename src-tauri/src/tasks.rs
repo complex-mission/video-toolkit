@@ -21,6 +21,14 @@ fn pct(done: f64, total: Option<f64>, span: f64) -> f64 {
     }
 }
 
+/// 从 0 秒起每 interval 秒一帧时应有的帧数。`fps=…:round=up` 在结尾会把最后一帧
+/// 进到 t=时长 那一格，多出一张重复帧（时长恰为间隔整数倍时尤其明显），这里用于 `-frames:v` 封顶。
+fn frame_limit(duration: Option<f64>, interval: f64) -> Option<Vec<String>> {
+    let d = duration.filter(|d| *d > 0.0)?;
+    let n = ((d / interval) - 1e-6).ceil().max(1.0) as i64;
+    Some(vec!["-frames:v".into(), n.to_string()])
+}
+
 fn remove_all(paths: &[PathBuf]) {
     for f in paths {
         let _ = std::fs::remove_file(f);
@@ -67,6 +75,7 @@ pub async fn extract_frames(ff: &Ff, input: &Path, job: &Path, info: &MediaInfo,
 
     let mut args: Vec<String> = vec!["-i".into(), p(input), "-map".into(), "0:v:0".into(), "-an".into(), "-sn".into(), "-vf".into(), vf];
     args.extend(media::image_opts(format, quality));
+    args.extend(frame_limit(info.duration, interval).unwrap_or_default());
     args.extend(["-f".into(), "image2".into(), p(&dir.join(format!("frame_%06d.{format}")))]);
 
     progress(0.0, "开始批量截帧...");
@@ -210,6 +219,7 @@ async fn sprite_inner(
         "-vf".into(), format!("fps=1/{interval}:round=up,scale={thumb_w}:{thumb_h}"),
     ];
     args.extend(qopts.clone());
+    args.extend(frame_limit(info.duration, interval).unwrap_or_default());
     args.extend(["-f".into(), "image2".into(), p(&tmp.join(format!("thumb_%06d.{format}")))]);
     ff.run(&args, cancel, |t| progress(pct(t, info.duration, 90.0), "生成缩略图中")).await?;
 
@@ -287,6 +297,16 @@ async fn sprite_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_limit_excludes_trailing_frame() {
+        let n = |d, i| frame_limit(Some(d), i).map(|v| v[1].clone());
+        assert_eq!(n(12.0, 2.0).as_deref(), Some("6"));
+        assert_eq!(n(12.0, 5.0).as_deref(), Some("3"));
+        assert_eq!(n(12.0, 10.0).as_deref(), Some("2"));
+        assert_eq!(n(0.3, 2.0).as_deref(), Some("1"));
+        assert_eq!(frame_limit(None, 2.0), None);
+    }
 
     #[test]
     fn numbered_files_sort_numerically() {
