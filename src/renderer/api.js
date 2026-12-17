@@ -5,6 +5,22 @@
   const invoke = T.core.invoke;
   const win = T.window.getCurrentWindow();
 
+  // 正式版屏蔽 WebView2 自带的浏览器右键菜单与快捷键（刷新会丢掉当前任务与已截帧；另存为/打印/查找无意义）。
+  // 开发版（页面由 tauri dev 的本地服务提供）保留，方便右键「检查」打开 DevTools。
+  const isDev = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  if (!isDev) {
+    const editable = 'input:not([type]), input[type="text"], input[type="number"], input[type="search"], textarea, [contenteditable="true"]';
+    document.addEventListener('contextmenu', (e) => {
+      // 输入框保留右键菜单（剪切/复制/粘贴）
+      if (!(e.target instanceof Element && e.target.closest(editable))) e.preventDefault();
+    });
+    document.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (k === 'f5' || (ctrl && ['r', 'p', 's', 'f', 'u'].includes(k))) e.preventDefault();
+    }, true);
+  }
+
   // runId -> 进度回调
   const progressHandlers = new Map();
   T.event.listen('task-progress', (e) => {
