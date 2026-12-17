@@ -1045,7 +1045,12 @@ function estimatePreviewBytes(s) {
   const height = Math.max(2, Math.round(s.width / aspect / 2) * 2);
   const srcFps = (videoInfo && videoInfo.video && videoInfo.video.fps) ? videoInfo.video.fps : 25;
   const fps = s.fps > 0 ? s.fps : srcFps;
-  const duration = (s.clips || 0) * (s.clipDuration || 0);
+  // 与后端切片规则一致：最多切 floor(时长/每段) 段；一段都放不下时整段转码（审计 A5）
+  let duration = (s.clips || 0) * (s.clipDuration || 0);
+  if (videoInfo && videoInfo.duration && s.clipDuration > 0) {
+    const maxFit = Math.floor(videoInfo.duration / s.clipDuration);
+    duration = maxFit < 1 ? videoInfo.duration : Math.min(s.clips, maxFit) * s.clipDuration;
+  }
   const fmt = (s.format || 'mp4').toLowerCase();
 
   let bpp;

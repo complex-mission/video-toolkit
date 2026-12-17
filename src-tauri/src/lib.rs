@@ -49,6 +49,8 @@ pub fn run() {
                     let host = url.host_str().unwrap_or("");
                     url.scheme() == "tauri" || host == "tauri.localhost" || (cfg!(debug_assertions) && host == "localhost")
                 })
+                // 页面不能自行弹出新窗口；外部链接统一走 open_external 用系统浏览器打开（审计 S7）
+                .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
                 .on_page_load(|w, payload| {
                     if payload.event() == PageLoadEvent::Finished {
                         let _ = w.show();
