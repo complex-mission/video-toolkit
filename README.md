@@ -64,7 +64,7 @@ The installer ships a static `ffmpeg.exe` / `ffprobe.exe` containing only the co
 npm run build          # NSIS installer (English + Chinese); bundles bin/ and license files
 ```
 
-Output: `src-tauri/target/release/bundle/nsis/` (e.g. `VideoToolkit_2.0.1_x64-setup.exe`).
+Output: `src-tauri/target/release/bundle/nsis/` (e.g. `VideoToolkit_2.0.2_x64-setup.exe`).
 
 ## Project structure
 

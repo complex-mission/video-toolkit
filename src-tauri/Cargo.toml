@@ -1,6 +1,6 @@
 [package]
 name = "video-toolkit"
-version = "2.0.1"
+version = "2.0.2"
 description = "CM视频工具箱 - 截帧/提取音频/雪碧图/预览视频"
 authors = ["Complex Mission"]
 license = "MIT"

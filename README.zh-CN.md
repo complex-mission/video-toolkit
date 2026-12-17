@@ -64,7 +64,7 @@ npm test               # 单元测试 + 端到端测试（需要能运行的 ffm
 npm run build          # 生成 NSIS 安装器（中英双语），自动把 bin/ 与许可证打进安装包
 ```
 
-产物位于 `src-tauri/target/release/bundle/nsis/`（如 `VideoToolkit_2.0.1_x64-setup.exe`）。
+产物位于 `src-tauri/target/release/bundle/nsis/`（如 `VideoToolkit_2.0.2_x64-setup.exe`）。
 
 ## 项目结构
 
