@@ -45,7 +45,8 @@ jobs:
       - name: Verify FFmpeg
         shell: pwsh
         run: |
-          & bin/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          $ver = & bin/ffmpeg.exe -hide_banner -version
+          $ver[0]
           if ($LASTEXITCODE -ne 0) { throw "ffmpeg 无法运行" }
           & bin/ffprobe.exe -hide_banner -version | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "ffprobe 无法运行" }
