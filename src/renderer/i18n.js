@@ -175,6 +175,22 @@
     '移除': 'Remove',
     '例如：720p Web 预览': 'e.g. 720p Web preview',
     '无损': 'Lossless',
+    // 2.0 新增
+    'FFmpeg 不可用，转码类功能无法使用：': 'FFmpeg is unavailable; transcoding features will not work: ',
+    '失败: ': 'Failed: ',
+    '导出失败: ': 'Export failed: ',
+    '截帧失败: ': 'Capture failed: ',
+    '截帧数量已达上限，请先导出或清空': 'Frame limit reached — export or clear first',
+    '所有文件': 'All files',
+    '视频文件': 'Video files',
+    '选择视频文件': 'Choose video file',
+    '选择默认输出目录': 'Choose default output folder',
+    '无法打开: ': 'Cannot open: ',
+    '正在停止…': 'Stopping…',
+    '终止任务': 'Stop task',
+    '默认': 'Default',
+    '恢复为与源文件相同目录': 'Reset to the source file folder',
+    '该格式无法内嵌播放，画面由 FFmpeg 解码显示': 'This format can’t play inline; frames are decoded by FFmpeg',
   };
 
   // 帮助正文（英文版，整体切换）
@@ -195,7 +211,7 @@
       </ul>
       <p><b>Speed vs quality:</b> hardware encoding is much faster and uses less CPU, but at the same settings the quality is usually slightly lower than CPU software encoding (libx264/libx265 compress more efficiently). <b>Want speed → hardware; want quality / smallest size → software.</b></p>
       <p><b>How to choose / disable GPU:</b> set it under "Preview Video → Codec". <b>The default is software (H.265 Software); GPU is never used automatically.</b> Pick whichever hardware option appears in the dropdown to use it, or keep "Software" to turn it off.</p>
-      <p>The titlebar badge shows the hardware encoders detected on your machine: <b>AMF</b> (AMD), <b>NVENC</b> (NVIDIA), <b>QSV</b> (Intel), <b>VideoToolbox</b> (macOS); otherwise it shows "Software".</p>
+      <p>The titlebar badge shows the hardware encoders detected on your machine: <b>AMF</b> (AMD), <b>NVENC</b> (NVIDIA), <b>QSV</b> (Intel); otherwise it shows "Software".</p>
       <p id="help-hw-detected" class="help-hw-detected"></p>
     </div>
     <div class="help-section">

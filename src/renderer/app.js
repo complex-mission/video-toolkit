@@ -6,17 +6,21 @@ let capturedFrames = [];
 let currentFrameIndex = -1;
 let videoElement = null;
 let isDraggingTimeline = false;
+// 画面预览方式：'video' = 内嵌 <video>；'ffmpeg' = 格式不受 WebView 支持时由 FFmpeg 抓帧显示（审计 P1-1）
+let previewMode = 'video';
+let previewTime = 0;
+const MAX_FRAMES = 300; // 截帧数量上限，防止内存无限增长（审计 P2-8）
 
 // ============ DOM Ready ============
 document.addEventListener('DOMContentLoaded', async () => {
   settings = await window.api.loadSettings();
   videoElement = document.getElementById('frame-preview-video');
+  setupVideoElement();
   setupWindowControls();
   setupEventListeners();
   setupModeTabs();
   setupBatch();
   setupPresets();
-  setupProgressListener();
   setupAudioTracks();
   updateAudioBitrateOptions();
   updatePreviewFormatFields();
@@ -33,9 +37,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('setting-lang').value = lang;
   window.I18n.apply(lang);
 
+  // 启动自检：ffmpeg/ffprobe 缺失或缺 DLL 时立即明确提示（审计 C2/Q-07）
+  checkFfmpeg();
+
   // 硬件编码器检测较慢（会跑 ffmpeg），放后台异步进行，完成后再填充编码下拉与徽章
   populatePreviewCodecs();
 });
+
+async function checkFfmpeg() {
+  let st;
+  try { st = await window.api.ffmpegStatus(); } catch (e) { st = { ok: false, error: String(e) }; }
+  if (!st.ok) {
+    const msg = t('FFmpeg 不可用，转码类功能无法使用：') + (st.error || '');
+    addLog('system', msg, 'error');
+    alert(msg);
+  }
+}
 
 // ============ Layout Check ============
 function checkLayout() {
@@ -57,42 +74,25 @@ function checkLayout() {
 
 // ============ Window Controls ============
 function setupWindowControls() {
-  document.getElementById('btn-minimize').addEventListener('click', () => {
-    window.api.windowMinimize();
-  });
-
-  document.getElementById('btn-maximize').addEventListener('click', async () => {
-    window.api.windowMaximize();
-    updateMaximizeIcon();
-  });
-
-  document.getElementById('btn-close').addEventListener('click', () => {
-    window.api.windowClose();
-  });
-
-  // 监听最大化状态变化
-  window.addEventListener('resize', () => {
-    updateMaximizeIcon();
-  });
+  document.getElementById('btn-minimize').addEventListener('click', () => window.api.windowMinimize());
+  document.getElementById('btn-maximize').addEventListener('click', () => window.api.windowToggleMaximize());
+  document.getElementById('btn-close').addEventListener('click', () => window.api.windowClose());
+  window.api.onWindowResized(() => updateMaximizeIcon());
+  updateMaximizeIcon();
 }
 
-function updateMaximizeIcon() {
+async function updateMaximizeIcon() {
   const btn = document.getElementById('btn-maximize');
-  // 简化处理：通过检测窗口大小判断是否最大化
-  if (window.innerWidth >= screen.availWidth - 10) {
-    btn.innerHTML = `
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+  let max = false;
+  try { max = await window.api.windowIsMaximized(); } catch (e) {}
+  btn.innerHTML = max
+    ? `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
         <rect x="4" y="8" width="12" height="12" rx="1.5"/>
         <path d="M8 8V4h12v12h-4"/>
-      </svg>
-    `;
-  } else {
-    btn.innerHTML = `
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+      </svg>`
+    : `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
         <rect x="5" y="5" width="14" height="14" rx="1.5"/>
-      </svg>
-    `;
-  }
+      </svg>`;
 }
 
 // ============ Event Listeners ============
@@ -107,23 +107,10 @@ function setupEventListeners() {
     selectFile();
   });
 
-  // 拖拽
+  // 拖拽：由 Tauri 提供真实路径；拖到别处不会让页面导航到被拖入的文件（审计 P2-16）
   const dropZone = document.getElementById('file-drop');
-  dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('drag-over');
-  });
-  dropZone.addEventListener('dragleave', () => {
-    dropZone.classList.remove('drag-over');
-  });
-  dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('drag-over');
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-      loadFile(window.api.getPathForFile(files[0]));
-    }
-  });
+  window.api.onFileDrop(dropZone, (paths) => loadFile(paths[0]),
+    () => !document.getElementById('view-single').classList.contains('hidden'));
 
   // 时间轴交互
   setupTimeline();
@@ -217,62 +204,114 @@ function setupEventListeners() {
   document.getElementById('btn-ok-help').addEventListener('click', closeHelp);
   document.getElementById('btn-save-settings').addEventListener('click', saveSettings);
   document.getElementById('btn-select-output-dir').addEventListener('click', async () => {
-    const dir = await window.api.selectDirectory('选择默认输出目录');
+    const dir = await window.api.pickDirectory(t('选择默认输出目录'));
     if (dir) document.getElementById('setting-output-dir').value = dir;
+  });
+  // 清空 = 恢复为「与源文件相同目录」（审计 F-12）
+  document.getElementById('btn-reset-output-dir').addEventListener('click', () => {
+    document.getElementById('setting-output-dir').value = '';
+  });
+
+  // Esc 关闭最上层弹窗（审计 U-03）
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const open = [...document.querySelectorAll('.modal:not(.hidden)')].pop();
+    if (open) open.classList.add('hidden');
   });
 }
 
 // ============ Timeline ============
+function previewDuration() {
+  if (previewMode === 'video') return videoElement && videoElement.duration ? videoElement.duration : 0;
+  return (videoInfo && videoInfo.duration) || 0;
+}
+
 function setupTimeline() {
   const track = document.getElementById('timeline-track');
-  const thumb = document.getElementById('timeline-thumb');
 
   const updateTimeFromPosition = (e) => {
-    if (!videoElement || !videoElement.duration) return;
+    const dur = previewDuration();
+    if (!dur) return;
     const rect = track.getBoundingClientRect();
-    let percent = (e.clientX - rect.left) / rect.width;
-    percent = Math.max(0, Math.min(1, percent));
-    const time = percent * videoElement.duration;
-    seekTo(time);
+    const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    seekTo(percent * dur);
   };
 
   track.addEventListener('mousedown', (e) => {
     isDraggingTimeline = true;
     updateTimeFromPosition(e);
   });
-
   document.addEventListener('mousemove', (e) => {
-    if (isDraggingTimeline) {
-      updateTimeFromPosition(e);
-    }
+    if (isDraggingTimeline) updateTimeFromPosition(e);
   });
+  document.addEventListener('mouseup', () => { isDraggingTimeline = false; });
 
-  document.addEventListener('mouseup', () => {
-    isDraggingTimeline = false;
+  // 键盘：←/→ 1 秒，Shift 加速到 10 秒，Home/End 跳到首尾（审计 U-03）
+  track.addEventListener('keydown', (e) => {
+    const dur = previewDuration();
+    if (!dur) return;
+    const step = e.shiftKey ? 10 : 1;
+    const map = { ArrowLeft: previewTime - step, ArrowRight: previewTime + step, Home: 0, End: dur };
+    if (e.key in map) {
+      e.preventDefault();
+      seekTo(map[e.key]);
+    }
   });
 }
 
+// 拖动时用 rAF 合并多次 seek，避免每个 mousemove 都触发解码（审计 F20）
+let pendingSeek = null;
 function seekTo(time) {
-  if (!videoElement || !videoElement.duration) return;
-  time = Math.max(0, Math.min(time, videoElement.duration));
-  videoElement.currentTime = time;
+  const dur = previewDuration();
+  if (!dur) return;
+  time = Math.max(0, Math.min(time, dur));
+  previewTime = time;
   updateTimeline(time);
+  if (previewMode === 'ffmpeg') {
+    scheduleFfmpegPreview(time);
+    return;
+  }
+  if (pendingSeek === null) {
+    pendingSeek = requestAnimationFrame(() => {
+      pendingSeek = null;
+      videoElement.currentTime = previewTime;
+    });
+  }
 }
 
 function updateTimeline(time) {
-  if (!videoElement || !videoElement.duration) return;
-  const percent = (time / videoElement.duration) * 100;
+  const dur = previewDuration();
+  if (!dur) return;
+  const percent = (time / dur) * 100;
   document.getElementById('timeline-progress').style.width = percent + '%';
   document.getElementById('timeline-thumb').style.left = percent + '%';
   document.getElementById('current-time').textContent = formatTimePrecise(time);
+  document.getElementById('timeline-track').setAttribute('aria-valuenow', String(Math.round(percent)));
+}
+
+// FFmpeg 预览：停手 150ms 后才抓帧；过期的结果丢弃
+let ffPreviewTimer = null;
+let ffPreviewSeq = 0;
+let ffPreviewUrl = null;
+function scheduleFfmpegPreview(time) {
+  clearTimeout(ffPreviewTimer);
+  ffPreviewTimer = setTimeout(async () => {
+    const seq = ++ffPreviewSeq;
+    const file = currentFile;
+    try {
+      const blob = await window.api.grabFrame(file, time, 960, 'jpg');
+      if (seq !== ffPreviewSeq || file !== currentFile) return;
+      if (ffPreviewUrl) URL.revokeObjectURL(ffPreviewUrl);
+      ffPreviewUrl = URL.createObjectURL(blob);
+      document.getElementById('frame-preview-img').src = ffPreviewUrl;
+    } catch (e) { /* 片尾等位置可能抓不到帧，保留上一张 */ }
+  }, 150);
 }
 
 // ============ File Handling ============
 async function selectFile() {
-  const filePath = await window.api.selectFile();
-  if (filePath) {
-    await loadFile(filePath);
-  }
+  const paths = await window.api.pickFiles(t('选择视频文件'), t('视频文件'), t('所有文件'), false);
+  if (paths && paths[0]) await loadFile(paths[0]);
 }
 
 // 记录最近打开的文件（去重、置顶、上限 8）
@@ -352,52 +391,53 @@ function renderRecentFiles() {
   box.appendChild(listEl);
 }
 
+let loadingFile = false;
 async function loadFile(filePath) {
-  currentFile = filePath;
-  const dropZone = document.getElementById('file-drop');
-  const fileInfo = document.getElementById('file-info');
-  const fileContent = document.getElementById('file-drop-content');
-  const fileSection = document.getElementById('file-section');
+  if (loadingFile) return;
+  loadingFile = true;
+  const fileName = filePath.split(/[/\\]/).pop();
+  const captureBtn = document.getElementById('btn-capture-frame');
+  const runBtn = document.getElementById('btn-run-tasks');
+  captureBtn.disabled = true;
+  runBtn.disabled = true;
 
-  // 获取视频信息
-  const result = await window.api.probeVideo(filePath);
+  // 先探测；成功后才切换 currentFile 与界面（审计 P2-5：失败时不留下“旧界面 + 新文件”的错位状态）
+  let result;
+  try {
+    result = await window.api.probeVideo(filePath);
+  } catch (e) {
+    result = { success: false, error: String(e) };
+  } finally {
+    loadingFile = false;
+    runBtn.disabled = false;
+    captureBtn.disabled = !currentFile;
+  }
   if (!result.success) {
-    alert(t('无法读取视频文件: ') + result.error);
+    alert(t('无法读取视频文件: ') + fileName + '\n' + result.error);
     return;
   }
 
+  currentFile = filePath;
   videoInfo = result.data;
   addRecentFile(filePath);
 
-  // 更新 UI
-  fileSection.classList.remove('initial-state');
+  const dropZone = document.getElementById('file-drop');
+  document.getElementById('file-section').classList.remove('initial-state');
   dropZone.classList.add('has-file');
-  fileContent.classList.add('hidden');
-  fileInfo.classList.remove('hidden');
-
-  document.getElementById('file-name').textContent = filePath.split(/[/\\]/).pop();
+  document.getElementById('file-drop-content').classList.add('hidden');
+  document.getElementById('file-info').classList.remove('hidden');
+  document.getElementById('file-name').textContent = fileName;
 
   currentAudioTracks = videoInfo.audioTracks || [];
   renderFileMeta();
   renderAudioTracks();
 
-  // 显示任务面板
   document.getElementById('tasks-section').classList.remove('hidden');
-
-  // 根据当前视频帧率/分辨率，生成预览帧率与导出尺寸的候选
   populatePreviewFps();
   populateExportSizes();
-
-  // 清空已截帧
   clearFrames();
-  
-  // 重置日志
   resetLogs();
-  
-  // 检查布局
   checkLayout();
-
-  // 加载视频预览
   loadVideoPreview(filePath);
 }
 
@@ -408,7 +448,7 @@ function renderFileMeta() {
 
   const parts = [];
   if (videoInfo.video) parts.push(`${videoInfo.video.width}×${videoInfo.video.height}`);
-  parts.push(formatDuration(videoInfo.duration));
+  if (videoInfo.duration) parts.push(formatDuration(videoInfo.duration));
   parts.push(formatSize(videoInfo.size));
   if (videoInfo.video) parts.push(videoInfo.video.codec);
 
@@ -427,82 +467,136 @@ function renderFileMeta() {
   el.innerHTML = parts.map(m => `<span>${escHtml(m)}</span>`).join('');
 }
 
-function loadVideoPreview(filePath) {
-  // 将文件路径转换为 file:// URL
-  const videoUrl = 'file:///' + filePath.replace(/\\/g, '/');
-
-  videoElement.src = videoUrl;
-  videoElement.classList.remove('hidden');
-  document.getElementById('frame-placeholder').classList.add('hidden');
-
+// 监听器只注册一次（审计 F19：以前每加载一个文件就多叠一组）
+function setupVideoElement() {
   videoElement.addEventListener('loadedmetadata', () => {
+    if (previewMode !== 'video') return;
     document.getElementById('total-duration').textContent = formatDuration(videoElement.duration);
     document.getElementById('btn-capture-frame').disabled = false;
     seekTo(0);
-    // 自动计算雪碧图间隔
     calculateSpriteInterval(videoElement.duration);
   });
-
-  videoElement.addEventListener('seeked', () => {
-    // 视频帧已更新
-  });
-
   videoElement.addEventListener('timeupdate', () => {
-    if (!isDraggingTimeline) {
-      updateTimeline(videoElement.currentTime);
-    }
+    if (previewMode === 'video' && !isDraggingTimeline) updateTimeline(videoElement.currentTime);
   });
+  // WebView 解不了的容器/编码（AVI/FLV/WMV 等）：改用 FFmpeg 抓帧预览，截帧照常可用（审计 P1-1）
+  videoElement.addEventListener('error', () => {
+    if (!currentFile || previewMode === 'ffmpeg' || !videoElement.getAttribute('src')) return;
+    enterFfmpegPreview();
+  });
+}
+
+function loadVideoPreview(filePath) {
+  previewMode = 'video';
+  previewTime = 0;
+  document.getElementById('frame-preview-img').classList.add('hidden');
+  document.getElementById('frame-preview-note').classList.add('hidden');
+  document.getElementById('frame-placeholder').classList.add('hidden');
+  videoElement.classList.remove('hidden');
+  videoElement.src = window.api.videoSrc(filePath);
+}
+
+function enterFfmpegPreview() {
+  previewMode = 'ffmpeg';
+  videoElement.removeAttribute('src');
+  videoElement.load();
+  videoElement.classList.add('hidden');
+  document.getElementById('frame-preview-img').classList.remove('hidden');
+  document.getElementById('frame-preview-note').classList.remove('hidden');
+  const dur = (videoInfo && videoInfo.duration) || 0;
+  document.getElementById('total-duration').textContent = formatDuration(dur);
+  document.getElementById('btn-capture-frame').disabled = !videoInfo || !videoInfo.video;
+  if (dur) calculateSpriteInterval(dur);
+  seekTo(0);
 }
 
 // ============ Frame Capture ============
-async function captureCurrentFrame() {
-  if (!videoElement || !videoElement.duration) return;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = videoElement.videoWidth;
-  canvas.height = videoElement.videoHeight;
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(videoElement, 0, 0);
-
-  const dataUrl = canvas.toDataURL('image/png');
-  const time = videoElement.currentTime;
-
-  capturedFrames.push({
-    dataUrl,
-    time,
-    index: capturedFrames.length
-  });
-
-  addFrameToList(dataUrl, time, capturedFrames.length - 1);
-  updateFrameCount();
-  document.getElementById('btn-export-frames').disabled = false;
+function waitSeeked() {
+  if (!videoElement.seeking) return Promise.resolve();
+  return new Promise(resolve => videoElement.addEventListener('seeked', resolve, { once: true }));
 }
 
-function addFrameToList(dataUrl, time, index) {
+function canvasToBlob(canvas, mime, quality) {
+  return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('encode failed'))), mime, quality));
+}
+
+// 列表里只放小缩略图；原图以 PNG Blob 保存，不再是巨大的 base64 字符串（审计 P2-8）
+async function makeThumb(source, w, h) {
+  const tw = 300;
+  const th = Math.max(1, Math.round(tw * h / w));
+  const c = document.createElement('canvas');
+  c.width = tw;
+  c.height = th;
+  c.getContext('2d').drawImage(source, 0, 0, tw, th);
+  return canvasToBlob(c, 'image/jpeg', 0.8);
+}
+
+let capturing = false;
+async function captureCurrentFrame() {
+  if (!currentFile || capturing) return;
+  if (capturedFrames.length >= MAX_FRAMES) {
+    alert(t('截帧数量已达上限，请先导出或清空'));
+    return;
+  }
+  capturing = true;
+  try {
+    let blob, width, height, thumb;
+    const time = previewTime;
+    if (previewMode === 'video') {
+      if (!videoElement.duration) return;
+      if (pendingSeek !== null) { cancelAnimationFrame(pendingSeek); pendingSeek = null; videoElement.currentTime = previewTime; }
+      await waitSeeked(); // 审计 A-03：拖动后立即截帧时等画面真正更新
+      width = videoElement.videoWidth;
+      height = videoElement.videoHeight;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(videoElement, 0, 0);
+      blob = await canvasToBlob(canvas, 'image/png');
+      thumb = await makeThumb(canvas, width, height);
+    } else {
+      blob = await window.api.grabFrame(currentFile, time, 0, 'png');
+      const bmp = await createImageBitmap(blob);
+      width = bmp.width;
+      height = bmp.height;
+      thumb = await makeThumb(bmp, width, height);
+      bmp.close();
+    }
+    capturedFrames.push({ blob, thumbUrl: URL.createObjectURL(thumb), time, width, height });
+    addFrameToList(capturedFrames[capturedFrames.length - 1], capturedFrames.length - 1);
+    updateFrameCount();
+    document.getElementById('btn-export-frames').disabled = false;
+  } catch (e) {
+    addLog('frame', t('截帧失败: ') + (e.message || e), 'error');
+  } finally {
+    capturing = false;
+  }
+}
+
+function addFrameToList(frame, index) {
   const frameList = document.getElementById('frame-list');
   const thumb = document.createElement('div');
   thumb.className = 'frame-thumb';
   thumb.dataset.index = index;
-  
-  // 根据视频比例计算缩略图尺寸
+  if (index === currentFrameIndex) thumb.classList.add('active');
+
   const thumbWidth = 150;
-  let thumbHeight = 85;
-  if (videoElement && videoElement.videoWidth && videoElement.videoHeight) {
-    const aspectRatio = videoElement.videoWidth / videoElement.videoHeight;
-    thumbHeight = Math.round(thumbWidth / aspectRatio);
-  }
+  const thumbHeight = frame.width && frame.height ? Math.round(thumbWidth * frame.height / frame.width) : 85;
   thumb.style.setProperty('--thumb-width', thumbWidth + 'px');
   thumb.style.setProperty('--thumb-height', thumbHeight + 'px');
-  
-  thumb.innerHTML = `
-    <img src="${dataUrl}" alt="帧 ${index + 1}">
-    <span class="frame-thumb-time">${formatTimePrecise(time)}</span>
-    <button class="frame-thumb-delete" title="删除">
-      <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
-        <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-      </svg>
-    </button>
-  `;
+
+  const img = document.createElement('img');
+  img.src = frame.thumbUrl;
+  img.alt = (window.I18n.lang === 'en' ? 'Frame ' : '帧 ') + (index + 1);
+  const time = document.createElement('span');
+  time.className = 'frame-thumb-time';
+  time.textContent = formatTimePrecise(frame.time);
+  const del = document.createElement('button');
+  del.className = 'frame-thumb-delete';
+  del.title = t('删除');
+  del.setAttribute('aria-label', t('删除'));
+  del.innerHTML = '<svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+  thumb.append(img, time, del);
 
   thumb.addEventListener('click', (e) => {
     if (e.target.closest('.frame-thumb-delete')) {
@@ -520,27 +614,23 @@ function addFrameToList(dataUrl, time, index) {
 function selectFrame(index) {
   if (index < 0 || index >= capturedFrames.length) return;
   currentFrameIndex = index;
-
-  // 更新选中状态
-  document.querySelectorAll('.frame-thumb').forEach(t => t.classList.remove('active'));
-  const thumb = document.querySelector(`.frame-thumb[data-index="${index}"]`);
-  if (thumb) thumb.classList.add('active');
-
-  // 跳转到对应时间
+  document.querySelectorAll('.frame-thumb').forEach(el => el.classList.toggle('active', Number(el.dataset.index) === index));
   seekTo(capturedFrames[index].time);
 }
 
+// 审计 P1-2：删除后修正选中索引（删当前帧 → 取消选中；删前面的帧 → 索引前移）
 function removeFrame(index) {
-  capturedFrames = capturedFrames.filter((_, i) => i !== index);
+  const [removed] = capturedFrames.splice(index, 1);
+  if (removed) URL.revokeObjectURL(removed.thumbUrl);
+  if (currentFrameIndex === index) currentFrameIndex = -1;
+  else if (currentFrameIndex > index) currentFrameIndex -= 1;
   rebuildFrameList();
   updateFrameCount();
-
-  if (capturedFrames.length === 0) {
-    document.getElementById('btn-export-frames').disabled = true;
-  }
+  if (capturedFrames.length === 0) document.getElementById('btn-export-frames').disabled = true;
 }
 
 function clearFrames() {
+  capturedFrames.forEach(f => URL.revokeObjectURL(f.thumbUrl));
   capturedFrames = [];
   currentFrameIndex = -1;
   document.getElementById('frame-list').innerHTML = '';
@@ -549,12 +639,8 @@ function clearFrames() {
 }
 
 function rebuildFrameList() {
-  const frameList = document.getElementById('frame-list');
-  frameList.innerHTML = '';
-  capturedFrames.forEach((frame, index) => {
-    frame.index = index;
-    addFrameToList(frame.dataUrl, frame.time, index);
-  });
+  document.getElementById('frame-list').innerHTML = '';
+  capturedFrames.forEach((frame, index) => addFrameToList(frame, index));
 }
 
 function updateFrameCount() {
@@ -570,7 +656,9 @@ function openExportModal() {
   // 默认选择当前帧
   const radioCurrent = document.querySelector('input[name="export-range"][value="current"]');
   const radioAll = document.querySelector('input[name="export-range"][value="all"]');
-  if (currentFrameIndex >= 0) {
+  const hasCurrent = currentFrameIndex >= 0 && currentFrameIndex < capturedFrames.length;
+  radioCurrent.disabled = !hasCurrent;
+  if (hasCurrent) {
     radioCurrent.checked = true;
   } else {
     radioAll.checked = true;
@@ -647,92 +735,71 @@ function updateExportHint() {
   }
 }
 
+let exporting = false;
 async function confirmExport() {
+  if (exporting) return;
   const format = document.getElementById('export-format').value;
-  const quality = parseInt(document.getElementById('export-quality').value);
+  const quality = parseInt(document.getElementById('export-quality').value) || 90;
   const targetHeight = parseInt(document.getElementById('export-size').value) || 0;
   const range = document.querySelector('input[name="export-range"]:checked').value;
 
-  let framesToExport = [];
-  if (range === 'current' && currentFrameIndex >= 0) {
-    framesToExport = [capturedFrames[currentFrameIndex]];
-  } else {
-    framesToExport = [...capturedFrames];
-  }
-
+  // 再校验一次：只导出仍然存在的帧（审计 P1-2）
+  const valid = currentFrameIndex >= 0 && currentFrameIndex < capturedFrames.length;
+  const framesToExport = (range === 'current' && valid) ? [capturedFrames[currentFrameIndex]] : capturedFrames.slice();
   if (framesToExport.length === 0) {
     alert(t('没有可导出的帧'));
     return;
   }
 
   closeExportModal();
-
-  // 不再询问，直接存入与任务队列一致的同名文件夹
-  const outputDir = settings.outputDir || currentFile.replace(/[/\\][^/\\]+$/, '');
-
-  // PNG 且原始尺寸：直接保存；其余(改格式/画质/缩放)需重新编码
-  const framesToSave = await Promise.all(framesToExport.map(async frame => {
-    if (format === 'png' && targetHeight === 0) {
-      return frame;
+  exporting = true;
+  const outputDir = settings.outputDir || parentDir(currentFile);
+  const paths = [];
+  let total = 0;
+  let session = null;
+  try {
+    session = await window.api.exportBegin(currentFile, outputDir);
+    // 逐帧编码、逐帧写盘：内存峰值只有一帧（审计 P2-8）
+    for (const frame of framesToExport) {
+      const blob = (format === 'png' && targetHeight === 0) ? frame.blob : await processFrame(frame.blob, format, quality, targetHeight);
+      const r = await window.api.exportFrame(session.token, format, blob);
+      paths.push(r.path);
+      total += r.size;
     }
-    return {
-      ...frame,
-      dataUrl: await processFrame(frame.dataUrl, format, quality, targetHeight)
-    };
-  }));
-
-  const result = await window.api.exportFrames({
-    frames: framesToSave,
-    format,
-    quality,
-    outputDir,
-    inputPath: currentFile
-  });
-
-  if (result.success) {
-    const en = window.I18n && window.I18n.lang === 'en';
-    // 计算导出尺寸（与缩放逻辑一致：只缩小不放大）
-    let dims = en ? 'Original' : '原始尺寸';
-    const v = videoInfo && videoInfo.video;
-    if (v && v.width && v.height) {
-      if (targetHeight > 0 && targetHeight < v.height) {
-        const w = Math.round(v.width * targetHeight / v.height / 2) * 2;
-        dims = `${w}×${targetHeight}`;
-      } else {
-        dims = `${v.width}×${v.height}`;
-      }
-    }
-    const qualityLabel = format === 'png' ? (en ? 'Lossless' : '无损') : (en ? `Q${quality}` : `质量${quality}`);
-    const n = result.paths.length;
-    const head = en ? `${n} frame(s)` : `${n}帧`;
-    const msg = `${head} · ${format.toUpperCase()} · ${dims} · ${qualityLabel} · ${formatSize(result.size || 0)}`;
-    addFrameExportRecord(msg, result.paths[0], result.dir);
-  } else {
-    addLog('frame', `导出失败: ${result.error}`, 'error');
+  } catch (e) {
+    addLog('frame', t('导出失败: ') + (e.message || e), 'error');
+    return;
+  } finally {
+    exporting = false;
+    if (session) window.api.exportEnd(session.token);
   }
+
+  const en = window.I18n && window.I18n.lang === 'en';
+  let dims = en ? 'Original' : '原始尺寸';
+  const f0 = framesToExport[0];
+  if (f0.width && f0.height) {
+    dims = (targetHeight > 0 && targetHeight < f0.height)
+      ? `${Math.round(f0.width * targetHeight / f0.height / 2) * 2}×${targetHeight}`
+      : `${f0.width}×${f0.height}`;
+  }
+  const qualityLabel = format === 'png' ? (en ? 'Lossless' : '无损') : (en ? `Q${quality}` : `质量${quality}`);
+  const head = en ? `${paths.length} frame(s)` : `${paths.length}帧`;
+  addFrameExportRecord(`${head} · ${format.toUpperCase()} · ${dims} · ${qualityLabel} · ${formatSize(total)}`, paths[0], session.dir);
 }
 
-function loadImage(dataUrl) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = dataUrl;
-  });
+function parentDir(p) {
+  return p.replace(/[/\\][^/\\]+$/, '');
 }
 
 // 解码 -> (可选)按目标高度等比缩放 -> 按格式/画质重新编码
-async function processFrame(dataUrl, format, quality, targetHeight) {
-  const img = await loadImage(dataUrl);
-  let w = img.naturalWidth;
-  let h = img.naturalHeight;
-
-  // 仅缩小，不放大；按高度等比
-  if (targetHeight > 0 && targetHeight < h) {
-    w = Math.round(img.naturalWidth * targetHeight / h / 2) * 2;
+async function processFrame(blob, format, quality, targetHeight) {
+  const img = await createImageBitmap(blob);
+  let w = img.width;
+  let h = img.height;
+  if (targetHeight > 0 && targetHeight < h) { // 仅缩小，不放大
+    w = Math.round(img.width * targetHeight / h / 2) * 2;
     h = targetHeight;
   }
-
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -740,9 +807,9 @@ async function processFrame(dataUrl, format, quality, targetHeight) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, w, h);
-
-  const mimeType = format === 'jpg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
-  return format === 'png' ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality / 100);
+  img.close();
+  const mime = format === 'jpg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
+  return canvasToBlob(canvas, mime, format === 'png' ? undefined : quality / 100);
 }
 
 // ============ Preview Options ============
@@ -917,6 +984,8 @@ function onLangApplied() {
   updateExportHint();
   updateSizeHint();
   renderBatchList();
+  relocalizeLogs();
+  rebuildFrameList();
 }
 
 // 标题栏显示检测到的编码加速
@@ -1036,7 +1105,8 @@ function updatePreviewSummary() {
   const totalDur = Math.round(s.clips * s.clipDuration * 10) / 10;
   const parts = [
     fmtLabel,
-    previewIsHevc(codec) ? 'H.265' : 'H.264',
+    // GIF/WebP 不走 H.264/H.265，不显示编码名（审计 F9）
+    ...(fmt === 'mp4' ? [previewIsHevc(codec) ? 'H.265' : 'H.264'] : []),
     `${s.width}px`,
     fpsLabel,
     en ? `${s.clips}×${s.clipDuration}s≈${totalDur}s` : `${s.clips}段×${s.clipDuration}s≈${totalDur}s`,
@@ -1059,10 +1129,9 @@ function updatePreviewSummary() {
 }
 
 // ============ Audio Options ============
-function updateAudioBitrateOptions() {
-  const codec = document.getElementById('audio-codec').value;
-  const bitrateSelect = document.getElementById('audio-bitrate');
-
+// 按编码重建码率下拉；单文件与批量共用，保证选项与后端白名单一致（审计 F5）
+function fillBitrateOptions(codec, bitrateSelect) {
+  const prev = bitrateSelect.value;
   if (codec === 'mp3') {
     bitrateSelect.innerHTML = `
       <option value="128k" selected>128 kbps</option>
@@ -1079,7 +1148,11 @@ function updateAudioBitrateOptions() {
       <option value="192k">192 kbps</option>
     `;
   }
+  if ([...bitrateSelect.options].some(o => o.value === prev)) bitrateSelect.value = prev;
+}
 
+function updateAudioBitrateOptions() {
+  fillBitrateOptions(document.getElementById('audio-codec').value, document.getElementById('audio-bitrate'));
   updateAudioBitrateHint();
 }
 
@@ -1240,11 +1313,24 @@ function calculateSpriteInterval(duration) {
 // ============ Preview Hint ============
 
 // ============ Task Execution ============
+// 读数字输入：解析失败用默认值，再钳制到 [lo, hi]，并把结果回写到输入框，让用户看到实际生效的值（审计 P2-10）
+function readNum(id, def, lo, hi, opts = {}) {
+  const el = document.getElementById(id);
+  let v = opts.float ? parseFloat(el.value) : parseInt(el.value, 10);
+  if (!Number.isFinite(v)) v = def;
+  v = Math.max(lo, Math.min(hi, v));
+  if (opts.even) v = Math.max(2, v - (v % 2)); // H.264/H.265 要求偶数宽度（审计 P1-3）
+  if (String(v) !== el.value) el.value = v;
+  return v;
+}
+
+// 单文件模式下各任务当前的 runId（取消用）
+const singleRuns = {};
+
 async function runTasks() {
   if (!currentFile) return;
+  const outputDir = settings.outputDir || parentDir(currentFile);
 
-  const outputDir = settings.outputDir || currentFile.replace(/[/\\][^/\\]+$/, '');
-  
   // 只移除「空闲」占位项，保留截帧/导出等历史记录
   getActiveLogLists().forEach(logList => {
     logList.querySelectorAll('.log-item').forEach(item => {
@@ -1253,14 +1339,12 @@ async function runTasks() {
   });
 
   const tasks = {};
-
-  // 收集启用的任务
   if (document.getElementById('audio-enable').checked) {
     tasks.audio = {
       codec: document.getElementById('audio-codec').value,
       bitrate: document.getElementById('audio-bitrate').value,
     };
-    // 多音轨：把勾选的音轨传给主进程逐条导出；单音轨不传，沿用默认行为
+    // 多音轨：把勾选的音轨传给后端逐条导出；单音轨不传，沿用默认行为
     if (currentAudioTracks.length > 1) {
       const selected = collectSelectedAudioTracks();
       if (selected.length === 0) {
@@ -1270,77 +1354,67 @@ async function runTasks() {
       tasks.audio.tracks = selected;
     }
   }
-
   if (document.getElementById('sprite-enable').checked) {
     tasks.sprite = {
-      width: parseInt(document.getElementById('sprite-width').value) || 160,
-      cols: parseInt(document.getElementById('sprite-cols').value) || 10,
-      interval: parseInt(document.getElementById('sprite-interval').value) || 10,
+      width: readNum('sprite-width', 160, 32, 1920, { even: true }),
+      cols: readNum('sprite-cols', 10, 1, 50),
+      interval: readNum('sprite-interval', 10, 1, 3600),
       quality: 75,
       format: 'webp',
     };
   }
-
   if (document.getElementById('preview-enable').checked) {
-    tasks.preview = {
-      width: parseInt(document.getElementById('preview-width').value) || 640,
-      codec: document.getElementById('preview-codec').value,
-      format: document.getElementById('preview-format').value,
-      fps: parseFloat(document.getElementById('preview-fps').value) || 0,
-      gifColors: parseInt(document.getElementById('preview-gif-colors').value) || 256,
-      webpQuality: parseInt(document.getElementById('preview-webp-quality').value) || 70,
-      clips: parseInt(document.getElementById('preview-clips').value) || 5,
-      clipDuration: parseFloat(document.getElementById('preview-clip-duration').value) || 1,
-      random: document.getElementById('preview-random').checked,
-      includeAudio: document.getElementById('preview-audio').checked,
-    };
+    tasks.preview = collectPreviewOptions();
   }
-
-  // 视频较短时不再拦截：generatePreview 会自动切换为「整段直接转码」模式
 
   if (Object.keys(tasks).length === 0) {
     addLog('system', '请至少选择一个任务', 'error');
     return;
   }
 
-  // 禁用按钮
-  document.getElementById('btn-run-tasks').disabled = true;
+  const runBtn = document.getElementById('btn-run-tasks');
+  runBtn.disabled = true;
 
-  // 并行执行：各任务走独立的 ffmpeg 子进程，进度按 taskId 各自更新队列行
+  // 并行执行：各任务独立的 ffmpeg 子进程，各自的 runId 与进度
   const jobs = [];
+  const start = (key, options, pickPath, after) => {
+    addLog(key, '准备中...', 'running');
+    const { runId, done } = window.api.runTask(key, { inputPath: currentFile, outputDir, options },
+      (pct, msg) => updateProgress(key, pct, msg));
+    singleRuns[key] = runId;
+    jobs.push(done.then(res => {
+      if (singleRuns[key] === runId) delete singleRuns[key];
+      applyResult(key, res, pickPath(res));
+      if (after) after(res);
+    }));
+  };
 
-  if (tasks.audio) {
-    addLog('audio', '准备中...', 'running');
-    jobs.push(
-      window.api.extractAudio({ inputPath: currentFile, outputDir, options: tasks.audio })
-        .then(res => applyResult('audio', res, res.outputPath))
-    );
-  }
-
-  if (tasks.sprite) {
-    addLog('sprite', '准备中...', 'running');
-    jobs.push(
-      window.api.generateSprite({ inputPath: currentFile, outputDir, options: tasks.sprite })
-        .then(res => applyResult('sprite', res, res.spritePath))
-    );
-  }
-
+  if (tasks.audio) start('audio', tasks.audio, r => r.outputPath);
+  if (tasks.sprite) start('sprite', tasks.sprite, r => r.spritePath);
   if (tasks.preview) {
-    addLog('preview', '准备中...', 'running');
     const estBytes = estimatePreviewBytes(tasks.preview); // 记录本次预估，用于完成后校准
-    jobs.push(
-      window.api.generatePreview({ inputPath: currentFile, outputDir, options: tasks.preview })
-        .then(res => {
-          applyResult('preview', res, res.outputPath);
-          if (res.success && res.size) calibrateSize(tasks.preview, estBytes, res.size);
-        })
-    );
+    start('preview', tasks.preview, r => r.outputPath, res => {
+      if (res.success && res.size) calibrateSize(tasks.preview, estBytes, res.size);
+    });
   }
 
   await Promise.allSettled(jobs);
+  runBtn.disabled = false;
+}
 
-  // 恢复按钮
-  document.getElementById('btn-run-tasks').disabled = false;
+function collectPreviewOptions() {
+  return {
+    width: readNum('preview-width', 640, 160, 3840, { even: true }),
+    codec: document.getElementById('preview-codec').value,
+    format: document.getElementById('preview-format').value,
+    fps: parseFloat(document.getElementById('preview-fps').value) || 0,
+    gifColors: readNum('preview-gif-colors', 256, 2, 256),
+    webpQuality: readNum('preview-webp-quality', 70, 0, 100),
+    clips: readNum('preview-clips', 10, 1, 100),
+    clipDuration: readNum('preview-clip-duration', 1, 0.2, 600, { float: true }),
+    random: document.getElementById('preview-random').checked,
+    includeAudio: document.getElementById('preview-audio').checked,
+  };
 }
 
 // 翻译来自主进程的进度/阶段文案（精确匹配 + 组合文案正则）
@@ -1350,6 +1424,8 @@ function translateProgress(msg) {
   if (exact !== msg) return exact;
   let m;
   if ((m = msg.match(/^截取片段 (\d+)\/(\d+)$/))) return `Extracting clip ${m[1]}/${m[2]}`;
+  if ((m = msg.match(/^完成（(\d+) 条音轨）$/))) return `Done (${m[1]} tracks)`;
+  if ((m = msg.match(/^失败: ([\s\S]*)$/))) return `Failed: ${m[1]}`;
   if ((m = msg.match(/^开始提取音频 \((.+)\)\.\.\.$/))) return `Extracting audio (${m[1]})...`;
   if ((m = msg.match(/^开始生成预览 \((.+)\)\.\.\.$/))) return `Generating preview (${m[1]})...`;
   if ((m = msg.match(/^批量截帧完成，共 (\d+) 帧$/))) return `Batch frames done — ${m[1]} frames`;
@@ -1363,101 +1439,77 @@ function translateProgress(msg) {
   return msg;
 }
 
-// ============ Progress ============
-function setupProgressListener() {
-  window.api.onProgress(({ taskId, progress, message }) => {
-    // 批量模式：把当前文件行的状态更新为「任务 百分比」
-    if (batchRunning && batchActiveIndex >= 0 && progress >= 0) {
-      const f = batchFiles[batchActiveIndex];
-      const tk = f && f.tasks && f.tasks.find(x => x.key === taskId);
-      if (tk && tk.status !== 'done' && tk.status !== 'error') {
-        tk.status = 'processing';
-        tk.pct = progress;
-        updateBatchTaskState(batchActiveIndex, taskId);
-      }
-    }
-    // 单文件模式：更新任务队列卡片（批量视图下这些卡片隐藏，updateXX 自动空操作）
-    if (progress < 0) {
-      updateLog(taskId, translateProgress(message), 'error');
-    } else {
-      updateProgress(taskId, progress, translateProgress(message));
-    }
-  });
-}
-
 // ============ Logging ============
-function resetLogs() {
-  const logLists = getActiveLogLists();
-  logLists.forEach(logList => {
-    logList.innerHTML = `
-      <div class="log-item">
-        <span class="log-task">${t('系统')}</span>
-        <span class="log-msg">${t('等待任务开始...')}</span>
-        <span class="log-status idle">${t('空闲')}</span>
-      </div>
-    `;
-  });
-}
+// 侧栏与底部两个日志列表始终同步更新，不再按“当前是否可见”决定（审计 P2-9）。
+// 每张卡片记录原始（中文）文案与状态，切换语言时据此重绘（审计 P2-12）。
+const TASK_NAMES = { frame: '截帧', frames: '批量截帧', audio: '音频', sprite: '雪碧图', preview: '预览', system: '系统' };
 
 function getActiveLogLists() {
-  const lists = [];
-  const logSide = document.getElementById('log-list-side');
-  const logBottom = document.getElementById('log-list-bottom');
-  
-  if (logSide && logSide.offsetParent !== null) {
-    lists.push(logSide);
-  }
-  if (logBottom && logBottom.offsetParent !== null) {
-    lists.push(logBottom);
-  }
-  return lists;
+  return ['log-list-side', 'log-list-bottom'].map(id => document.getElementById(id)).filter(Boolean);
+}
+
+function resetLogs() {
+  getActiveLogLists().forEach(logList => {
+    logList.innerHTML = '';
+    const item = document.createElement('div');
+    item.className = 'log-item';
+    item.dataset.task = 'system';
+    item.dataset.rawMsg = '等待任务开始...';
+    item.dataset.status = 'idle';
+    item.innerHTML = `<span class="log-task"></span><span class="log-msg"></span><span class="log-status idle"></span>`;
+    logList.appendChild(item);
+    paintLogItem(item);
+  });
 }
 
 function addLog(taskId, message, status) {
-  const taskNames = {
-    frame: '截帧',
-    frames: '批量截帧',
-    audio: '音频',
-    sprite: '雪碧图',
-    preview: '预览',
-    system: '系统'
-  };
-
-  const logLists = getActiveLogLists();
-
-  logLists.forEach(logList => {
+  getActiveLogLists().forEach(logList => {
     // 同名任务重跑时替换旧卡片，避免重复 id
     const old = document.getElementById(`log-${taskId}-${logList.id}`);
     if (old) old.remove();
-
     const item = document.createElement('div');
     item.className = 'log-item' + (status === 'running' ? ' running' : '');
     item.id = `log-${taskId}-${logList.id}`;
     item.dataset.task = taskId;
-    item.innerHTML = `
-      <span class="log-task">${t(taskNames[taskId] || taskId)}</span>
-      <span class="log-msg">${translateProgress(message)}</span>
-      <span class="log-status ${status}">${statusInner(status)}</span>
-    `;
+    item.dataset.rawMsg = message;
+    item.dataset.status = status;
+    item.innerHTML = `<span class="log-task"></span><span class="log-msg"></span><span class="log-status ${status}"></span>`;
     logList.appendChild(item);
+    paintLogItem(item);
     logList.scrollTop = logList.scrollHeight;
   });
 }
 
-// 根据任务返回结果更新队列卡片（完成/失败/已终止）
+// 按卡片上记录的数据渲染文字（新建、更新、切换语言都走这里）
+function paintLogItem(item) {
+  const task = item.querySelector('.log-task');
+  if (task) task.textContent = t(TASK_NAMES[item.dataset.task] || item.dataset.task);
+  const msg = item.querySelector('.log-msg');
+  if (msg && item.dataset.rawMsg !== undefined) msg.textContent = translateProgress(item.dataset.rawMsg);
+  const statusEl = item.querySelector('.log-status');
+  if (!statusEl) return;
+  if (item.dataset.status === 'running') {
+    if (!statusEl.querySelector('.log-pie')) statusEl.innerHTML = statusInner('running');
+    return;
+  }
+  renderStatus(statusEl, item.dataset.status, item.dataset.file, item.dataset.dir);
+}
+
+function relocalizeLogs() {
+  document.querySelectorAll('.log-item[data-raw-msg]').forEach(paintLogItem);
+}
+
+// 根据任务返回结果更新队列卡片（完成/失败/已终止/已跳过）
 function applyResult(taskId, res, filePath) {
   if (res.success) {
     // 多音轨：状态里带上条数；「打开」仍指向第一条产物，「文件夹」可看到全部
-    const extra = res.count > 1
-      ? (window.I18n.lang === 'en' ? ` (${res.count} tracks)` : `（${res.count} 条音轨）`)
-      : '';
-    updateLog(taskId, t('完成') + extra, 'success', filePath);
+    updateLog(taskId, res.count > 1 ? `完成（${res.count} 条音轨）` : '完成', 'success', filePath);
   } else if (res.cancelled) {
-    updateLog(taskId, t('已终止'), 'cancelled');
+    updateLog(taskId, '已终止', 'cancelled');
   } else if (res.skipped) {
-    updateLog(taskId, t('原视频没有音轨，已跳过'), 'cancelled');
+    updateLog(taskId, '原视频没有音轨，已跳过', 'skipped'); // 审计 U-01
   } else {
-    updateLog(taskId, t('失败') + ': ' + res.error, 'error');
+    updateLog(taskId, '失败: ' + (res.error || ''), 'error');
     if (res.details) attachErrorDetails(taskId, res.details);
   }
 }
@@ -1468,16 +1520,6 @@ function attachErrorDetails(taskId, details) {
   getActiveLogLists().forEach(logList => {
     const item = document.getElementById(`log-${taskId}-${logList.id}`);
     if (!item) return;
-
-    const statusEl = item.querySelector('.log-status');
-    if (statusEl && !statusEl.querySelector('.log-details-toggle')) {
-      const btn = document.createElement('button');
-      btn.className = 'log-details-toggle';
-      btn.type = 'button';
-      btn.textContent = t('详情');
-      statusEl.appendChild(btn);
-    }
-
     let pre = item.querySelector('.log-details');
     if (!pre) {
       pre = document.createElement('pre');
@@ -1485,33 +1527,63 @@ function attachErrorDetails(taskId, details) {
       item.appendChild(pre);
     }
     pre.textContent = tail;
+    renderStatus(item.querySelector('.log-status'), 'error');
   });
 }
 
-// 点击「终止」：通知主进程取消，并即时反馈
+// 点击「终止」：按 runId 通知后端取消，并即时反馈
 function cancelTask(taskId) {
-  window.api.cancelTask(taskId);
+  const runId = singleRuns[taskId];
+  if (runId) window.api.cancelTask(runId);
   getActiveLogLists().forEach(logList => {
     const item = document.getElementById(`log-${taskId}-${logList.id}`);
-    if (item) {
-      const msg = item.querySelector('.log-msg');
-      if (msg) msg.textContent = t('正在终止...');
+    const msg = item && item.querySelector('.log-msg');
+    if (msg) {
+      item.dataset.rawMsg = '正在终止...';
+      msg.textContent = t('正在终止...');
     }
   });
 }
 
-// 构建打开/文件夹小按钮
-function makeLogAction(label, type) {
+function makeLogAction(label, type, onClick) {
   const btn = document.createElement('button');
   btn.className = 'log-action';
-  const icon = type === 'file'
+  btn.type = 'button';
+  btn.innerHTML = type === 'file'
     ? '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>'
     : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>';
-  btn.innerHTML = icon + label;
+  btn.appendChild(document.createTextNode(label));
+  btn.addEventListener('click', () => onClick().catch(e => alert(t('无法打开: ') + e)));
   return btn;
 }
 
-// 每次截帧导出追加一条独立的「截帧」记录（含打开/文件夹与格式/尺寸/质量/大小）
+// 状态区：完成时带「打开/文件夹」按钮；其余显示圆点 + 文案
+function renderStatus(statusEl, status, file, dir) {
+  statusEl.className = `log-status ${status}`;
+  if (status === 'success' && (file || dir)) {
+    statusEl.innerHTML = '';
+    const actions = document.createElement('span');
+    actions.className = 'log-actions';
+    if (file) actions.appendChild(makeLogAction(t('打开'), 'file', () => window.api.openFile(file)));
+    actions.appendChild(makeLogAction(t('文件夹'), 'folder', () => window.api.openFolder(dir || file)));
+    statusEl.appendChild(actions);
+    const dot = document.createElement('span');
+    dot.className = 'status-dot';
+    statusEl.append(dot, document.createTextNode(t('完成')));
+  } else {
+    statusEl.innerHTML = statusInner(status);
+  }
+  const item = statusEl.closest('.log-item');
+  if (item && item.querySelector('.log-details') && !statusEl.querySelector('.log-details-toggle')) {
+    const btn = document.createElement('button');
+    btn.className = 'log-details-toggle';
+    btn.type = 'button';
+    btn.textContent = t('详情');
+    statusEl.appendChild(btn);
+  }
+}
+
+// 每次截帧导出追加一条独立的「截帧」记录
 let frameExportSeq = 0;
 function addFrameExportRecord(message, file, dir) {
   const seq = ++frameExportSeq;
@@ -1520,134 +1592,63 @@ function addFrameExportRecord(message, file, dir) {
     item.className = 'log-item success';
     item.id = `log-frameexport-${seq}-${logList.id}`;
     item.dataset.task = 'frame';
-
-    const task = document.createElement('span');
-    task.className = 'log-task';
-    task.textContent = t('截帧');
-
-    const msg = document.createElement('span');
-    msg.className = 'log-msg';
-    msg.textContent = message;
-
-    const status = document.createElement('span');
-    status.className = 'log-status success';
-
-    const actions = document.createElement('span');
-    actions.className = 'log-actions';
-    if (file) {
-      const openBtn = makeLogAction(t('打开'), 'file');
-      openBtn.addEventListener('click', () => window.api.openFile(file));
-      actions.appendChild(openBtn);
-    }
-    if (dir) {
-      const folderBtn = makeLogAction(t('文件夹'), 'folder');
-      folderBtn.addEventListener('click', () => window.api.openFolder(dir));
-      actions.appendChild(folderBtn);
-    }
-    status.appendChild(actions);
-    const dot = document.createElement('span');
-    dot.className = 'status-dot';
-    status.appendChild(dot);
-    status.appendChild(document.createTextNode(t('完成')));
-
-    item.appendChild(task);
-    item.appendChild(msg);
-    item.appendChild(status);
+    item.dataset.status = 'success';
+    item.dataset.file = file || '';
+    item.dataset.dir = dir || '';
+    item.innerHTML = `<span class="log-task"></span><span class="log-msg"></span><span class="log-status success"></span>`;
+    item.querySelector('.log-msg').textContent = message;
     logList.appendChild(item);
+    paintLogItem(item);
     logList.scrollTop = logList.scrollHeight;
   });
 }
 
-// 状态区内容：运行中显示百分比，其余显示发光圆点 + 文案
 function statusInner(status, percent = 0) {
   if (status === 'running') {
     const p = Math.round(percent);
     return `<span class="log-pie" style="--p:${p}"><span class="log-pct">${p}%</span></span>` +
-      `<button class="log-cancel" type="button" title="终止任务"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h12v12H6z"/></svg></button>`;
+      `<button class="log-cancel" type="button" title="${escHtml(t('终止任务'))}" aria-label="${escHtml(t('终止任务'))}"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h12v12H6z"/></svg></button>`;
   }
-  if (status === 'success') return '<span class="status-dot"></span>' + t('完成');
-  if (status === 'error') return '<span class="status-dot"></span>' + t('失败');
-  if (status === 'cancelled') return '<span class="status-dot"></span>' + t('已终止');
-  return '<span class="status-dot"></span>' + t('空闲');
+  const label = { success: '完成', error: '失败', cancelled: '已终止', skipped: '已跳过' }[status] || '空闲';
+  return '<span class="status-dot"></span>' + escHtml(t(label));
 }
 
-// 更新运行中任务的进度条与百分比
+// 更新运行中任务的进度与阶段文案（message 为后端原始中文，显示时翻译）
 function updateProgress(taskId, percent, message) {
   const p = Math.max(0, Math.min(100, Math.round(percent)));
   getActiveLogLists().forEach(logList => {
     const item = document.getElementById(`log-${taskId}-${logList.id}`);
-    if (!item) return;
-    item.classList.add('running');
-    if (message) item.querySelector('.log-msg').textContent = message;
+    if (!item || item.dataset.status !== 'running') return;
+    if (message) {
+      item.dataset.rawMsg = message;
+      item.querySelector('.log-msg').textContent = translateProgress(message);
+    }
     const statusEl = item.querySelector('.log-status');
-    statusEl.className = 'log-status running';
     const pie = statusEl.querySelector('.log-pie');
     const pctEl = statusEl.querySelector('.log-pct');
     if (pie && pctEl) {
       pie.style.setProperty('--p', p);
       pctEl.textContent = p + '%';
     } else {
+      statusEl.className = 'log-status running';
       statusEl.innerHTML = statusInner('running', p);
     }
   });
 }
 
 function updateLog(taskId, message, status, filePath) {
-  const logLists = getActiveLogLists();
-  
-  logLists.forEach(logList => {
+  getActiveLogLists().forEach(logList => {
     const item = document.getElementById(`log-${taskId}-${logList.id}`);
     if (!item) return;
-
-    item.classList.remove('running', 'success', 'error', 'cancelled');
-    if (['success', 'error', 'cancelled'].includes(status)) item.classList.add(status);
-    item.querySelector('.log-msg').textContent = message;
-    const statusEl = item.querySelector('.log-status');
-    statusEl.className = `log-status ${status}`;
-    
-    if (status === 'success' && filePath) {
-      // 使用自定义属性存储路径，避免HTML转义问题
-      statusEl.innerHTML = `
-        <span class="log-actions">
-          <button class="log-action btn-open-file">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
-            ${t('打开')}
-          </button>
-          <button class="log-action btn-open-folder">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
-            ${t('文件夹')}
-          </button>
-        </span>
-        <span class="status-dot"></span>${t('完成')}
-      `;
-      
-      // 绑定事件，使用闭包保存路径
-      const openBtn = statusEl.querySelector('.btn-open-file');
-      const folderBtn = statusEl.querySelector('.btn-open-folder');
-      
-      openBtn.addEventListener('click', () => {
-        console.log('Opening file:', filePath);
-        window.api.openFile(filePath);
-      });
-      
-      folderBtn.addEventListener('click', () => {
-        console.log('Opening folder:', filePath);
-        window.api.openFolder(filePath);
-      });
-    } else {
-      statusEl.innerHTML = statusInner(status);
-    }
-    
+    item.classList.remove('running', 'success', 'error', 'cancelled', 'skipped');
+    if (['success', 'error', 'cancelled', 'skipped'].includes(status)) item.classList.add(status);
+    item.dataset.rawMsg = message;
+    item.dataset.status = status;
+    item.dataset.file = (status === 'success' && filePath) ? filePath : '';
+    item.dataset.dir = '';
+    paintLogItem(item);
     logList.scrollTop = logList.scrollHeight;
   });
-}
-
-async function openFile(filePath) {
-  await window.api.openFile(filePath);
-}
-
-async function openFolder(filePath) {
-  await window.api.openFolder(filePath);
 }
 
 // ============ Utilities ============
@@ -1714,13 +1715,13 @@ function setupBatch() {
   document.getElementById('batch-add').addEventListener('click', addBatchFiles);
   const drop = document.getElementById('batch-drop');
   drop.addEventListener('click', addBatchFiles);
-  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag-over'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('drag-over'));
-  drop.addEventListener('drop', e => {
-    e.preventDefault();
-    drop.classList.remove('drag-over');
-    for (const f of e.dataTransfer.files) addBatchPath(window.api.getPathForFile(f));
+  // 批量视图整块都可接收拖入（列表非空时拖放区会隐藏）
+  window.api.onFileDrop(document.getElementById('view-batch'), (paths) => {
+    paths.forEach(addBatchPath);
     renderBatchList();
+  }, () => !batchRunning && !document.getElementById('view-batch').classList.contains('hidden'));
+  document.getElementById('b-audio-codec').addEventListener('change', () => {
+    fillBitrateOptions(document.getElementById('b-audio-codec').value, document.getElementById('b-audio-bitrate'));
   });
   document.getElementById('batch-clear').addEventListener('click', () => {
     if (batchRunning) return;
@@ -1762,7 +1763,7 @@ function updateBatchPreviewFields() {
 
 async function addBatchFiles() {
   if (batchRunning) return;
-  const paths = await window.api.selectFiles();
+  const paths = await window.api.pickFiles(t('选择视频文件'), t('视频文件'), t('所有文件'), true);
   (paths || []).forEach(addBatchPath);
   renderBatchList();
 }
@@ -1780,6 +1781,7 @@ function btStateText(tk) {
   if (tk.status === 'done') return '✓';
   if (tk.status === 'error') return '✗';
   if (tk.status === 'skipped') return t('已跳过');
+  if (tk.status === 'stopped') return t('已终止');
   return t('等待');
 }
 
@@ -1872,6 +1874,24 @@ function renderBatchList() {
         tasksEl.appendChild(tr);
       });
       row.appendChild(tasksEl);
+
+      f.tasks.filter(tk => tk.status === 'error' && tk.error).forEach(tk => {
+        const err = document.createElement('div');
+        err.className = 'batch-item-error';
+        err.textContent = t(BATCH_TASK_NAMES[tk.key] || tk.key) + ': ' + tk.error;
+        if (tk.details) {
+          const toggle = document.createElement('button');
+          toggle.className = 'log-details-toggle';
+          toggle.type = 'button';
+          toggle.textContent = t('详情');
+          const pre = document.createElement('pre');
+          pre.className = 'hidden';
+          pre.textContent = String(tk.details).trim().split('\n').slice(-40).join('\n');
+          toggle.addEventListener('click', () => pre.classList.toggle('hidden'));
+          err.append(' ', toggle, pre);
+        }
+        row.appendChild(err);
+      });
     }
 
     list.appendChild(row);
@@ -1898,8 +1918,6 @@ function setBatchProgress(msg) {
 }
 
 function collectBatchTasks() {
-  const gi = (id, d) => parseInt(document.getElementById(id).value) || d;
-  const gf = (id, d) => parseFloat(document.getElementById(id).value) || d;
   const gv = id => document.getElementById(id).value;
   const chk = id => document.getElementById(id).checked;
   const tasks = {};
@@ -1908,13 +1926,20 @@ function collectBatchTasks() {
     codec: gv('b-audio-codec'), bitrate: gv('b-audio-bitrate'),
     trackMode: chk('b-audio-all-tracks') ? 'all' : 'default',
   };
-  if (chk('b-sprite-enable')) tasks.sprite = { width: gi('b-sprite-width', 160), cols: gi('b-sprite-cols', 10), interval: gi('b-sprite-interval', 10), quality: 75, format: 'webp' };
-  if (chk('b-preview-enable')) tasks.preview = {
-    width: gi('b-preview-width', 640), codec: gv('b-preview-codec'), format: gv('b-preview-format'),
-    fps: gf('b-preview-fps', 0), gifColors: gi('b-preview-gif-colors', 256), webpQuality: gi('b-preview-webp-quality', 70),
-    clips: gi('b-preview-clips', 10), clipDuration: gf('b-preview-clip-duration', 1), random: true, includeAudio: false
+  if (chk('b-sprite-enable')) tasks.sprite = {
+    width: readNum('b-sprite-width', 160, 32, 1920, { even: true }), cols: readNum('b-sprite-cols', 10, 1, 50),
+    interval: readNum('b-sprite-interval', 10, 1, 3600), quality: 75, format: 'webp',
   };
-  if (chk('b-frames-enable')) tasks.frames = { interval: gi('b-frames-interval', 5), format: gv('b-frames-format'), height: gi('b-frames-size', 0), quality: gi('b-frames-quality', 85) };
+  if (chk('b-preview-enable')) tasks.preview = {
+    width: readNum('b-preview-width', 640, 160, 3840, { even: true }), codec: gv('b-preview-codec'), format: gv('b-preview-format'),
+    fps: parseFloat(gv('b-preview-fps')) || 0, gifColors: readNum('b-preview-gif-colors', 256, 2, 256),
+    webpQuality: readNum('b-preview-webp-quality', 70, 0, 100), clips: readNum('b-preview-clips', 10, 1, 100),
+    clipDuration: readNum('b-preview-clip-duration', 1, 0.2, 600, { float: true }), random: true, includeAudio: false,
+  };
+  if (chk('b-frames-enable')) tasks.frames = {
+    interval: readNum('b-frames-interval', 5, 0.1, 3600, { float: true }), format: gv('b-frames-format'),
+    height: parseInt(gv('b-frames-size'), 10) || 0, quality: readNum('b-frames-quality', 85, 1, 100),
+  };
   return tasks;
 }
 
@@ -1948,12 +1973,9 @@ async function runBatch() {
     renderBatchList();
     setBatchProgress((window.I18n.lang === 'en' ? 'Processing ' : '处理中 ') + (i + 1) + '/' + batchFiles.length + (window.I18n.lang === 'en' ? ': ' : '：') + f.name);
 
-    const outputDir = settings.outputDir || f.path.replace(/[/\\][^/\\]+$/, '');
+    const outputDir = settings.outputDir || parentDir(f.path);
     const res = await processOneFile(f, i, outputDir, tasks);
-
-    // 该文件的输出文件夹（<输出目录>/<文件名>）
-    const sep = f.path.includes('\\') ? '\\' : '/';
-    f.folder = outputDir + sep + f.name.replace(/\.[^.]+$/, '');
+    f.folder = res.jobDir || '';
 
     f.okCount = res.okCount;
     if (res.cancelled) { f.status = 'stopped'; renderBatchList(); break; }
@@ -1975,38 +1997,41 @@ async function runBatch() {
   renderBatchList();
 }
 
-// 单个文件：启用的任务并行执行；每个任务完成即更新自己的进度行
-async function processOneFile(f, i, outputDir, tasks) {
-  const inputPath = f.path;
-  const calls = {
-    audio: o => window.api.extractAudio(o),
-    sprite: o => window.api.generateSprite(o),
-    preview: o => window.api.generatePreview(o),
-    frames: o => window.api.extractFrames(o),
-  };
-  const res = { ok: true, okCount: 0, total: f.tasks.length, cancelled: false };
+// 单个文件：启用的任务并行执行；每个任务各有 runId，进度与取消互不干扰
+const batchRuns = new Set();
 
-  const jobs = f.tasks.map(tk =>
-    calls[tk.key]({ inputPath, outputDir, options: tasks[tk.key] })
-      .then(r => {
-        if (r && r.success) { tk.status = 'done'; tk.pct = 100; res.okCount++; }
-        else if (r && r.cancelled) { tk.status = 'error'; res.cancelled = true; }
-        else if (r && r.skipped) { tk.status = 'skipped'; } // 无音轨等：跳过，不算失败
-        else { tk.status = 'error'; res.ok = false; }
-      })
-      .catch(() => { tk.status = 'error'; res.ok = false; })
-      .then(() => updateBatchTaskState(i, tk.key))
-  );
+async function processOneFile(f, i, outputDir, tasks) {
+  const res = { ok: true, okCount: 0, total: f.tasks.length, cancelled: false, jobDir: '' };
+  const jobs = f.tasks.map(tk => {
+    tk.error = '';
+    tk.details = '';
+    const { runId, done } = window.api.runTask(tk.key, { inputPath: f.path, outputDir, options: tasks[tk.key] }, (pct) => {
+      if (tk.status === 'done' || tk.status === 'error') return;
+      tk.status = 'processing';
+      tk.pct = pct;
+      updateBatchTaskState(i, tk.key);
+    });
+    batchRuns.add(runId);
+    return done.then(r => {
+      batchRuns.delete(runId);
+      if (r && r.success) { tk.status = 'done'; tk.pct = 100; res.okCount++; res.jobDir = res.jobDir || r.jobDir || ''; }
+      else if (r && r.cancelled) { tk.status = 'stopped'; res.cancelled = true; }
+      else if (r && r.skipped) { tk.status = 'skipped'; } // 无音轨等：跳过，不算失败
+      else { tk.status = 'error'; tk.error = (r && r.error) || ''; tk.details = (r && r.details) || ''; res.ok = false; }
+      updateBatchTaskState(i, tk.key);
+    });
+  });
   await Promise.all(jobs);
   if (res.cancelled) res.ok = false;
   return res;
 }
 
+// 停止：取消当前文件的全部任务（含截帧，审计 F1/F2），后续文件不再开始
 function stopBatch() {
   if (!batchRunning) return;
   batchCancelAll = true;
-  ['audio', 'sprite', 'preview'].forEach(t => window.api.cancelTask(t));
-  setBatchProgress(t('正在停止…（当前文件结束后停止）'));
+  batchRuns.forEach(id => window.api.cancelTask(id));
+  setBatchProgress(t('正在停止…'));
 }
 
 // ============ 预设 ============
@@ -2062,10 +2087,19 @@ function getBatchConfig() {
 }
 
 function applyBatchConfig(cfg) {
-  const setV = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null) el.value = val; };
+  const setV = (id, val) => {
+    const el = document.getElementById(id);
+    if (!el || val === undefined || val === null) return;
+    if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === String(val))) return; // 本机没有该选项（如硬件编码器）：保持当前值
+    el.value = val;
+  };
   const setC = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
   // allTracks 是后加的字段，老预设里没有 → 默认按「全部音轨」处理
-  if (cfg.audio) { setC('b-audio-enable', cfg.audio.enabled); setV('b-audio-codec', cfg.audio.codec); setV('b-audio-bitrate', cfg.audio.bitrate); setC('b-audio-all-tracks', cfg.audio.allTracks !== false); }
+  if (cfg.audio) {
+    setC('b-audio-enable', cfg.audio.enabled);
+    setV('b-audio-codec', cfg.audio.codec);
+    fillBitrateOptions(document.getElementById('b-audio-codec').value, document.getElementById('b-audio-bitrate'));
+    setV('b-audio-bitrate', cfg.audio.bitrate); setC('b-audio-all-tracks', cfg.audio.allTracks !== false); }
   if (cfg.sprite) { setC('b-sprite-enable', cfg.sprite.enabled); setV('b-sprite-width', cfg.sprite.width); setV('b-sprite-cols', cfg.sprite.cols); setV('b-sprite-interval', cfg.sprite.interval); }
   if (cfg.preview) {
     setC('b-preview-enable', cfg.preview.enabled);

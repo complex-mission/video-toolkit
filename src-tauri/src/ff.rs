@@ -120,6 +120,7 @@ impl Ff {
         cmd.args(args);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| FfError::msg(format!("无法启动 ffmpeg: {e}")))?;
+        adopt(&child);
 
         let stdout = child.stdout.take().expect("stdout piped");
         let stderr = child.stderr.take().expect("stderr piped");
@@ -197,6 +198,7 @@ impl Ff {
         cmd.args(args);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| FfError::msg(format!("无法启动 ffmpeg: {e}")))?;
+        adopt(&child);
         let mut stdout = child.stdout.take().expect("stdout piped");
         let mut stderr = child.stderr.take().expect("stderr piped");
         let work = async {
@@ -228,6 +230,7 @@ impl Ff {
         let mut cmd = Self::command(program);
         cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null());
         let Ok(mut child) = cmd.spawn() else { return false };
+        adopt(&child);
         match tokio::time::timeout(timeout, child.wait()).await {
             Ok(Ok(st)) => st.success(),
             _ => {
@@ -276,16 +279,18 @@ impl Ff {
     }
 }
 
-/// 让本进程及其所有子进程同属一个 Job Object：应用退出或崩溃时，
-/// 系统会连带结束仍在运行的 ffmpeg，避免残留进程继续占用 CPU 和写文件。
+/// 把 ffmpeg 子进程放进一个 Job Object（KILL_ON_JOB_CLOSE）：本应用退出或崩溃时句柄关闭，
+/// 系统会连带结束仍在运行的 ffmpeg，避免残留进程继续占 CPU、写文件。
+/// 注意只收子进程、不收应用自身：WebView2 的浏览器进程需要脱离父进程的 Job，否则建窗口会被拒绝。
 #[cfg(windows)]
-pub fn kill_children_on_exit() {
+pub fn adopt(child: &tokio::process::Child) {
+    use std::sync::OnceLock;
     use windows_sys::Win32::System::JobObjects::*;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    unsafe {
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if job.is_null() {
-            return;
+            return 0;
         }
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -295,10 +300,18 @@ pub fn kill_children_on_exit() {
             &info as *const _ as *const _,
             std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         );
-        AssignProcessToJobObject(job, GetCurrentProcess());
-        // 故意不关闭句柄：进程结束时句柄随之关闭，触发 KILL_ON_JOB_CLOSE
+        // 句柄故意不关闭：随进程结束而关闭，触发 KILL_ON_JOB_CLOSE
+        job as usize
+    });
+    if job == 0 {
+        return;
+    }
+    if let Some(h) = child.raw_handle() {
+        unsafe {
+            AssignProcessToJobObject(job as _, h as _);
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn kill_children_on_exit() {}
+pub fn adopt(_child: &tokio::process::Child) {}

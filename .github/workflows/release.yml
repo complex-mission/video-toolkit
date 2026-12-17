@@ -1,6 +1,6 @@
 name: Release
 
-# 推送 v* 标签（如 v1.0.0）时自动构建并发布 Release；也支持手动触发（仅产出构建产物，不发布）
+# 推送 v* 标签时构建并发布 Release；手动触发只产出构建产物（不发布）
 on:
   push:
     tags:
@@ -11,73 +11,95 @@ permissions:
   contents: write   # 创建 Release / 上传安装包所需
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    env:
-      # 覆盖 .npmrc 里的国内镜像，CI 走官方源更稳
-      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+  ffmpeg:
+    uses: ./.github/workflows/ffmpeg.yml
 
+  build-windows:
+    needs: ffmpeg
+    runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # 审计 B5：三处版本号必须一致；打 tag 时还要与 tag 一致
+      - name: Check version consistency
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauri = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          Write-Host "package.json=$pkg tauri.conf.json=$tauri Cargo.toml=$cargo"
+          if ($pkg -ne $tauri -or $pkg -ne $cargo) { throw "版本号不一致" }
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tag = $env:GITHUB_REF_NAME.TrimStart('v')
+            if ($tag -ne $pkg) { throw "tag v$tag 与版本号 $pkg 不一致" }
+          }
+
+      - name: Download FFmpeg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ffmpeg-win64
+          path: bin
+
+      # 冒烟校验：能运行，且确实包含本工具依赖的编码器/滤镜
+      - name: Verify FFmpeg
+        shell: pwsh
+        run: |
+          & bin/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg 无法运行" }
+          & bin/ffprobe.exe -hide_banner -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "ffprobe 无法运行" }
+          $enc = & bin/ffmpeg.exe -hide_banner -encoders | Out-String
+          foreach ($e in 'libx264','libx265','libmp3lame','libopus','libwebp','aac','png','mjpeg','gif','h264_nvenc','h264_amf','h264_qsv') {
+            if ($enc -notmatch "\b$e\b") { throw "缺少编码器 $e" }
+          }
+          Get-ChildItem bin | Format-Table Name, Length
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
 
       - name: Install dependencies
         run: npm ci
 
-      # ffmpeg/ffprobe 体积超 GitHub 100MB 单文件限制，未入库，构建时下载放入 bin/
-      # 用 shared 构建（exe + av*.dll）而非 static：static 包里 ffmpeg.exe 和 ffprobe.exe
-      # 各自静态链接同一套编解码库，白白重复 145MB。shared 让两者共用 DLL，
-      # 原始体积 290MB → 168MB，安装包 -34MB，功能集完全相同（configure 参数一致）。
-      - name: Download ffmpeg/ffprobe (win64, shared)
+      # 单元测试 + 用精简版 FFmpeg 跑端到端测试（合成素材，覆盖审计回归用例）
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build installer (Tauri NSIS)
+        run: npm run build
+
+      - name: Collect artifacts
         shell: pwsh
         run: |
-          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip'
-          Write-Host "Downloading $url"
-          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
-          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
-          New-Item -ItemType Directory -Force -Path bin | Out-Null
-          $src = (Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1).Directory
-          # ffplay.exe 用不到（17MB），不复制；DLL 必须与 exe 同目录，Windows 才能加载
-          Copy-Item (Join-Path $src 'ffmpeg.exe')  bin/ -Force
-          Copy-Item (Join-Path $src 'ffprobe.exe') bin/ -Force
-          Copy-Item (Join-Path $src 'av*.dll')     bin/ -Force
-          Copy-Item (Join-Path $src 'sw*.dll')     bin/ -Force
-          Remove-Item ffmpeg.zip, ffmpeg_tmp -Recurse -Force
-          Get-ChildItem bin | Format-Table Name, Length
-          # 冒烟校验：DLL 齐全时 -version 才能跑通（缺 DLL 会直接 0xc0000135 退出）。
-          # 注意别用 `| Select-Object -First 1`：它会提前中断管道、掐掉原生进程，
-          # 使 $LASTEXITCODE 变成非 0，即便命令本身是成功的。
-          foreach ($exe in 'ffmpeg', 'ffprobe') {
-            $out = & "bin/$exe.exe" -hide_banner -version
-            if ($LASTEXITCODE -ne 0) { throw "$exe 无法运行（退出码 $LASTEXITCODE），可能缺少 DLL" }
-            Write-Host $out[0]
-          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe dist/
+          Get-ChildItem dist/*.exe | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+          Get-ChildItem dist | Format-Table Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
 
-      - name: Build installer (electron-builder NSIS)
-        run: npx electron-builder --win --publish never
-
-      # 手动触发：把安装包留作 Actions 产物，方便下载验证
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VideoToolkit-Setup
-          path: |
-            dist/*.exe
-            dist/*.exe.blockmap
+          path: dist/*
 
-      # 打 tag 触发：把安装包附到 GitHub Release
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: |
-            dist/*.exe
-            dist/*.exe.blockmap
+          files: dist/*
           draft: false
           generate_release_notes: true

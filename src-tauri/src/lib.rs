@@ -17,8 +17,6 @@ use tauri::{Manager, RunEvent, WebviewWindowBuilder};
 use commands::AppState;
 
 pub fn run() {
-    ff::kill_children_on_exit();
-
     let app = tauri::Builder::default()
         // 单实例：再次启动时只把已有窗口调到前台（审计 P2-17）
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -45,7 +43,8 @@ pub fn run() {
 
             // 窗口在这里创建，以便挂上导航拦截：页面只能停留在应用自身（审计 P2-16）
             let conf = app.config().app.windows.first().cloned().expect("main window config");
-            WebviewWindowBuilder::from_config(app.handle(), &conf)?
+            WebviewWindowBuilder::from_config(app.handle(), &conf)
+                .map_err(|e| format!("window config: {e}"))?
                 .on_navigation(|url| {
                     let host = url.host_str().unwrap_or("");
                     url.scheme() == "tauri" || host == "tauri.localhost" || (cfg!(debug_assertions) && host == "localhost")
@@ -55,7 +54,8 @@ pub fn run() {
                         let _ = w.show();
                     }
                 })
-                .build()?;
+                .build()
+                .map_err(|e| format!("create window: {e}"))?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

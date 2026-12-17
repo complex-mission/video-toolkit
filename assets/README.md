@@ -1,22 +1,20 @@
 # 应用图标 (assets)
 
-请把图标文件放在本目录，文件名必须完全一致：
+| 文件 | 用途 |
+|---|---|
+| `icon.svg` | **源文件**。改图标只改它 |
+| `icon.png` | 1024×1024，由 `icon.svg` 导出；也是生成各尺寸图标的输入 |
+| `icon.ico` | 多尺寸 ico（16–256），文档/备用 |
+| `screenshot-*.webp` | README 截图（不进安装包） |
 
-| 文件名         | 用途                                | 必需 | 建议尺寸 |
-|----------------|-------------------------------------|------|----------|
-| `icon.ico`     | Windows 程序图标 / 安装器 / 窗口任务栏 | ✅ 必需 | 含 256×256，多尺寸打包 |
-| `icon.png`     | 备用 / Linux / 文档用                | 可选 | 512×512 或 1024×1024 |
-| `icon.icns`    | macOS 打包用                        | 可选（仅打 Mac 包时）| 1024×1024 源图生成 |
+## 更新图标
 
-## 说明
-- `forge.config.js` 中 `packagerConfig.icon` 写的是 `assets/icon`（不带扩展名），
-  electron-forge 会按平台自动补全：Windows → `.ico`，macOS → `.icns`。
-- NSIS 安装器的 `setupIcon` / `installerIcon` / `uninstallerIcon` 都指向 `assets/icon.ico`。
-- 主进程窗口 (`src/main/index.js`) 也引用了 `assets/icon.ico` 作为任务栏图标。
+```bash
+magick -background none -density 960 assets/icon.svg -resize 1024x1024 assets/icon.png
+magick assets/icon.png -define icon:auto-resize=256,128,64,48,32,24,16 assets/icon.ico
+magick assets/icon.png -resize 512x512 src/renderer/logo.png        # 标题栏
+npx tauri icon assets/icon.png -o src-tauri/icons                   # 程序/安装包图标
+```
 
-## 如何制作 icon.ico
-1. 准备一张 1024×1024 的正方形 PNG（透明背景，无圆角，系统会自行处理）。
-2. 用在线工具或命令行转成多尺寸 .ico（建议包含 16/32/48/64/128/256）：
-   - 在线：https://icoconvert.com/ 或 https://cloudconvert.com/png-to-ico
-   - ImageMagick：`magick icon.png -define icon:auto-resize=256,128,64,48,32,16 icon.ico`
-3. 把生成的 `icon.ico`（及可选的 `icon.png`）放入本目录。
+`npx tauri icon` 会额外生成 Android/iOS/macOS 图标，本项目只需保留
+`32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.ico`、`icon.png`。

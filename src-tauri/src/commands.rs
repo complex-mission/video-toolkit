@@ -136,7 +136,15 @@ pub async fn run_task(app: AppHandle, state: State<'_, AppState>, kind: String, 
     let result = run_kind(&state.ff, &kind, &input, &out, &options, &cancel, &progress).await;
     state.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&run_id);
     Ok(match result {
-        Ok(v) => v,
+        // 附上产物目录（可能带哈希后缀），批量列表的「文件夹」按钮直接用它
+        Ok(mut v) => {
+            if v["success"] == true {
+                if let Ok(dir) = media::job_dir(&out, &input) {
+                    v["jobDir"] = json!(dir);
+                }
+            }
+            v
+        }
         Err(e) => fail(e),
     })
 }

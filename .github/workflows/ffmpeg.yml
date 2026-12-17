@@ -1,0 +1,49 @@
+name: FFmpeg (trimmed build)
+
+# 交叉编译「按需裁剪」的 ffmpeg/ffprobe（见 scripts/ffmpeg）。
+# 结果按脚本内容的哈希缓存：版本不变时直接复用，不必每次重编（约 20–30 分钟）。
+on:
+  workflow_call:
+  workflow_dispatch:
+  # 改了构建脚本就单独验证一次
+  push:
+    paths:
+      - 'scripts/ffmpeg/**'
+      - '.github/workflows/ffmpeg.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Cache
+        id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: bin
+          key: ffmpeg-win64-${{ hashFiles('scripts/ffmpeg/**') }}
+
+      - name: Install toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nasm cmake meson ninja-build pkg-config autoconf automake libtool
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/ffmpeg/build.sh bin
+
+      - name: Summary
+        run: |
+          ls -la bin
+          du -sh bin
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ffmpeg-win64
+          path: bin
+          retention-days: 7

@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' blob: data:;">
   <title>CM视频工具箱</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -11,10 +10,10 @@
   <div class="app">
     <!-- 标题栏 -->
     <header class="titlebar">
-      <div class="titlebar-drag">
-        <img class="titlebar-icon" src="logo.png" alt="logo" width="30" height="30">
-        <span class="titlebar-title">CM视频工具箱</span>
-        <span class="titlebar-accel" id="titlebar-accel" title="编码加速"></span>
+      <div class="titlebar-drag" data-tauri-drag-region>
+        <img class="titlebar-icon" src="logo.png" alt="" width="30" height="30" data-tauri-drag-region>
+        <span class="titlebar-title" data-tauri-drag-region>CM视频工具箱</span>
+        <span class="titlebar-accel" id="titlebar-accel" title="编码加速" data-tauri-drag-region></span>
       </div>
       <div class="titlebar-controls">
         <button class="titlebar-btn-settings" id="btn-help" title="帮助与说明">
@@ -112,11 +111,12 @@
                   <span>加载视频后显示预览</span>
                 </div>
                 <img id="frame-preview-img" class="hidden" alt="帧预览">
-                <video id="frame-preview-video" class="hidden" muted></video>
+                <div class="frame-preview-note hidden" id="frame-preview-note">该格式无法内嵌播放，画面由 FFmpeg 解码显示</div>
+                <video id="frame-preview-video" class="hidden" muted crossorigin="anonymous"></video>
               </div>
             </div>
             <div class="frame-timeline" id="frame-timeline">
-              <div class="timeline-track" id="timeline-track">
+              <div class="timeline-track" id="timeline-track" tabindex="0" role="slider" aria-label="时间轴" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                 <div class="timeline-progress" id="timeline-progress"></div>
                 <div class="timeline-thumb" id="timeline-thumb"></div>
               </div>
@@ -590,6 +590,7 @@
           <div class="input-with-btn">
             <input type="text" id="setting-output-dir" placeholder="与源文件相同目录" readonly>
             <button class="btn btn-sm" id="btn-select-output-dir">选择</button>
+            <button class="btn btn-sm" id="btn-reset-output-dir" title="恢复为与源文件相同目录">默认</button>
           </div>
         </div>
       </div>
@@ -634,7 +635,7 @@
           </ul>
           <p><b>速度 vs 画质：</b>硬件编码快很多、CPU 占用低；但<b>同等设置下画质通常略低于 CPU 软件编码</b>（libx264/libx265 压缩效率更高，同体积画质更好）。<b>要快 → 选硬件；要画质/最小体积 → 选软件。</b></p>
           <p><b>如何选择 / 不用 GPU：</b>在「预览视频 → 编码」下拉里选。<b>默认就是软件编码（H.265 软件），不会自动用 GPU</b>；想用硬件就选下拉里出现的硬件选项，想关掉就保持「软件」选项即可。</p>
-          <p>标题栏徽章显示本机检测到的硬件编码器：<b>AMF</b>（AMD 显卡）、<b>NVENC</b>（NVIDIA）、<b>QSV</b>（Intel 核显）、<b>VideoToolbox</b>（macOS）；没有则显示「软件编码」。</p>
+          <p>标题栏徽章显示本机检测到的硬件编码器：<b>AMF</b>（AMD 显卡）、<b>NVENC</b>（NVIDIA）、<b>QSV</b>（Intel 核显）；没有则显示「软件编码」。</p>
           <p id="help-hw-detected" class="help-hw-detected"></p>
         </div>
 
@@ -707,6 +708,7 @@
     </div>
   </div>
 
+  <script src="api.js"></script>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
