@@ -9,7 +9,8 @@
 <body>
   <div class="app">
     <!-- 标题栏 -->
-    <header class="titlebar">
+    <!-- Tauri 2 只认鼠标正下方元素上的 data-tauri-drag-region，空白处（header 本身）也要带上 -->
+    <header class="titlebar" data-tauri-drag-region>
       <div class="titlebar-drag" data-tauri-drag-region>
         <img class="titlebar-icon" src="logo.png" alt="" width="30" height="30" data-tauri-drag-region>
         <span class="titlebar-title" data-tauri-drag-region>CM视频工具箱</span>

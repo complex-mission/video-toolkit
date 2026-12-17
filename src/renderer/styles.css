@@ -94,6 +94,9 @@ body {
 .titlebar-drag {
   display: flex;
   align-items: center;
+  align-self: stretch; /* 撑满标题栏高度和剩余宽度，整片都可拖动 */
+  flex: 1;
+  min-width: 0;
   gap: 8px;
   padding-left: 12px;
 }
