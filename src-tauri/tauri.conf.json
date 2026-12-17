@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VideoToolkit",
+  "mainBinaryName": "VideoToolkit",
+  "version": "2.0.0",
+  "identifier": "com.complexmission.videotoolkit",
+  "build": {
+    "frontendDist": "../src/renderer"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "CM视频工具箱",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 1150,
+        "minHeight": 700,
+        "decorations": false,
+        "visible": false,
+        "center": true,
+        "backgroundColor": "#1a1a1a",
+        "dragDropEnabled": true,
+        "create": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' asset: http://asset.localhost blob: data:; media-src 'self' asset: http://asset.localhost blob:; connect-src ipc: http://ipc.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Complex Mission",
+    "copyright": "Copyright © 2026 Complex Mission",
+    "category": "Video",
+    "shortDescription": "CM视频工具箱",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "sidebarImage": "../build/installerSidebar.bmp"
+      }
+    }
+  }
+}
